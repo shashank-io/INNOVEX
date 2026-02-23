@@ -1,0 +1,236 @@
+import { useEffect, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
+import api from '../api';
+import type { Patient, MedicalRecord, Consent } from '../types';
+import { QRCodeSVG } from 'qrcode.react';
+import { Heart, Shield, Clock, FileText, AlertTriangle, LogOut, ChevronRight } from 'lucide-react';
+
+export default function PatientDashboard() {
+    const { user, logout } = useAuth();
+    const [patient, setPatient] = useState<Patient | null>(null);
+    const [records, setRecords] = useState<MedicalRecord[]>([]);
+    const [consents, setConsents] = useState<Consent[]>([]);
+    const [tab, setTab] = useState<'overview' | 'records' | 'consent'>('overview');
+    const [otpInput, setOtpInput] = useState<Record<string, string>>({});
+
+    useEffect(() => {
+        loadData();
+    }, []);
+
+    const loadData = async () => {
+        try {
+            const [patRes, recRes, conRes] = await Promise.all([
+                api.get('/patients/me').catch(() => null),
+                api.get('/patients/me/records').catch(() => ({ data: [] })),
+                api.get('/consent/my').catch(() => ({ data: [] })),
+            ]);
+            if (patRes) setPatient(patRes.data);
+            setRecords(recRes?.data || []);
+            setConsents(conRes?.data || []);
+        } catch { /* silent */ }
+    };
+
+    const approveConsent = async (id: string) => {
+        try {
+            await api.post(`/consent/approve/${id}`, { otp: otpInput[id] || '' });
+            loadData();
+        } catch (err: unknown) {
+            const error = err as { response?: { data?: { detail?: string } } };
+            alert(error.response?.data?.detail || 'Failed');
+        }
+    };
+
+    const revokeConsent = async (id: string) => {
+        try {
+            await api.post(`/consent/revoke/${id}`);
+            loadData();
+        } catch (err: unknown) {
+            const error = err as { response?: { data?: { detail?: string } } };
+            alert(error.response?.data?.detail || 'Failed');
+        }
+    };
+
+    const denyConsent = async (id: string) => {
+        try {
+            await api.post(`/consent/deny/${id}`);
+            loadData();
+        } catch (err: unknown) {
+            const error = err as { response?: { data?: { detail?: string } } };
+            alert(error.response?.data?.detail || 'Failed');
+        }
+    };
+
+    const recordTypeColors: Record<string, string> = {
+        DIAGNOSIS: 'bg-blue-100 text-blue-700',
+        PRESCRIPTION: 'bg-green-100 text-green-700',
+        LAB_REPORT: 'bg-purple-100 text-purple-700',
+        SURGERY: 'bg-red-100 text-red-700',
+        VACCINATION: 'bg-amber-100 text-amber-700',
+        VITALS: 'bg-cyan-100 text-cyan-700',
+    };
+
+    return (
+        <div className="min-h-screen bg-gradient-to-br from-teal-50 via-white to-emerald-50">
+            {/* Top Bar */}
+            <nav className="flex items-center justify-between px-6 py-4 bg-white/80 backdrop-blur-md border-b border-teal-100">
+                <div className="flex items-center gap-2">
+                    <div className="w-9 h-9 bg-gradient-to-br from-teal-500 to-emerald-600 rounded-xl flex items-center justify-center">
+                        <Heart className="w-5 h-5 text-white" />
+                    </div>
+                    <span className="text-xl font-bold bg-gradient-to-r from-teal-600 to-emerald-600 bg-clip-text text-transparent">MedLedger</span>
+                </div>
+                <div className="flex items-center gap-3">
+                    <span className="text-sm text-gray-600">👤 {user?.name}</span>
+                    <button onClick={logout} className="p-2 text-gray-400 hover:text-red-500 transition-colors"><LogOut className="w-5 h-5" /></button>
+                </div>
+            </nav>
+
+            <div className="max-w-5xl mx-auto px-6 py-8">
+                {/* Welcome */}
+                <h1 className="text-2xl font-bold text-gray-900 mb-1">Welcome, {user?.name}</h1>
+                <p className="text-gray-500 mb-6">Patient Dashboard</p>
+
+                {/* Health ID Card */}
+                {patient && (
+                    <div className="bg-gradient-to-r from-teal-500 to-emerald-600 rounded-2xl p-6 text-white mb-8 flex flex-col md:flex-row items-center gap-6">
+                        <div className="bg-white p-3 rounded-xl">
+                            <QRCodeSVG value={`MEDLEDGER|${patient.health_id}|${patient.name}`} size={120} />
+                        </div>
+                        <div className="text-center md:text-left">
+                            <p className="text-teal-100 text-sm font-medium">Health ID</p>
+                            <p className="text-3xl font-bold tracking-wider mb-2">{patient.health_id}</p>
+                            <p className="text-teal-100">{patient.name} · {patient.gender} · {patient.blood_group}</p>
+                            {patient.allergies.length > 0 && (
+                                <div className="flex items-center gap-1 mt-2 text-amber-200">
+                                    <AlertTriangle className="w-4 h-4" />
+                                    <span className="text-sm">Allergies: {patient.allergies.join(', ')}</span>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {!patient && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 mb-8 text-amber-700">
+                        <AlertTriangle className="w-6 h-6 mb-2" />
+                        <p className="font-semibold">No patient profile found</p>
+                        <p className="text-sm">Ask your doctor to register you in the MedLedger system.</p>
+                    </div>
+                )}
+
+                {/* Tabs */}
+                <div className="flex gap-1 bg-white rounded-xl p-1 border border-teal-100 mb-6 w-fit">
+                    {(['overview', 'records', 'consent'] as const).map((t) => (
+                        <button key={t} onClick={() => setTab(t)}
+                            className={`px-5 py-2 rounded-lg text-sm font-medium transition-all capitalize ${tab === t ? 'bg-teal-500 text-white shadow-md' : 'text-gray-600 hover:bg-teal-50'}`}>
+                            {t}
+                        </button>
+                    ))}
+                </div>
+
+                {/* Overview Tab */}
+                {tab === 'overview' && (
+                    <div className="grid md:grid-cols-3 gap-4">
+                        <div className="bg-white rounded-2xl border border-teal-100 p-6">
+                            <div className="flex items-center gap-3 mb-2">
+                                <FileText className="w-5 h-5 text-teal-500" />
+                                <span className="font-semibold text-gray-900">Total Records</span>
+                            </div>
+                            <p className="text-3xl font-bold text-teal-600">{records.length}</p>
+                        </div>
+                        <div className="bg-white rounded-2xl border border-teal-100 p-6">
+                            <div className="flex items-center gap-3 mb-2">
+                                <Shield className="w-5 h-5 text-emerald-500" />
+                                <span className="font-semibold text-gray-900">Active Consents</span>
+                            </div>
+                            <p className="text-3xl font-bold text-emerald-600">{consents.filter((c) => c.status === 'APPROVED').length}</p>
+                        </div>
+                        <div className="bg-white rounded-2xl border border-teal-100 p-6">
+                            <div className="flex items-center gap-3 mb-2">
+                                <Clock className="w-5 h-5 text-amber-500" />
+                                <span className="font-semibold text-gray-900">Pending Requests</span>
+                            </div>
+                            <p className="text-3xl font-bold text-amber-600">{consents.filter((c) => c.status === 'PENDING').length}</p>
+                        </div>
+                    </div>
+                )}
+
+                {/* Records Tab */}
+                {tab === 'records' && (
+                    <div className="space-y-3">
+                        {records.length === 0 && <p className="text-gray-500 text-center py-12">No medical records yet</p>}
+                        {records.map((r) => (
+                            <div key={r.id} className="bg-white rounded-xl border border-teal-100 p-5 hover:shadow-md transition-shadow">
+                                <div className="flex items-start justify-between">
+                                    <div>
+                                        <div className="flex items-center gap-2 mb-1">
+                                            <span className={`text-xs font-semibold px-2.5 py-1 rounded-lg ${recordTypeColors[r.type] || 'bg-gray-100 text-gray-700'}`}>{r.type}</span>
+                                            <span className="text-xs text-gray-400">{r.record_date}</span>
+                                        </div>
+                                        <h3 className="font-semibold text-gray-900">{r.title}</h3>
+                                        {r.description && <p className="text-sm text-gray-500 mt-1">{r.description}</p>}
+                                        <p className="text-xs text-gray-400 mt-2">Dr. {r.doctor_name}</p>
+                                        {r.medicines.length > 0 && (
+                                            <div className="mt-2 space-y-1">
+                                                {r.medicines.map((m, i) => (
+                                                    <p key={i} className="text-sm text-gray-600">💊 {m.name} — {m.dosage} for {m.duration}</p>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                    <ChevronRight className="w-5 h-5 text-gray-300" />
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                )}
+
+                {/* Consent Tab */}
+                {tab === 'consent' && (
+                    <div className="space-y-3">
+                        {consents.length === 0 && <p className="text-gray-500 text-center py-12">No consent requests</p>}
+                        {consents.map((c) => (
+                            <div key={c.id} className="bg-white rounded-xl border border-teal-100 p-5">
+                                <div className="flex items-center justify-between mb-2">
+                                    <div>
+                                        <p className="font-semibold text-gray-900">Dr. {c.requester_name}</p>
+                                        <p className="text-sm text-gray-500">{c.purpose}</p>
+                                    </div>
+                                    <span className={`text-xs font-semibold px-3 py-1 rounded-lg ${c.status === 'APPROVED' ? 'bg-green-100 text-green-700' :
+                                        c.status === 'PENDING' ? 'bg-amber-100 text-amber-700' :
+                                            c.status === 'REVOKED' ? 'bg-red-100 text-red-700' :
+                                                'bg-gray-100 text-gray-700'
+                                        }`}>{c.status}</span>
+                                </div>
+
+                                {c.status === 'PENDING' && (
+                                    <div className="flex items-center gap-2 mt-3 pt-3 border-t border-gray-100">
+                                        <input type="text" placeholder="Enter OTP (123456)"
+                                            value={otpInput[c.id] || ''}
+                                            onChange={(e) => setOtpInput({ ...otpInput, [c.id]: e.target.value })}
+                                            className="px-3 py-2 rounded-lg border border-gray-200 text-sm flex-1" />
+                                        <button onClick={() => approveConsent(c.id)}
+                                            className="px-4 py-2 bg-teal-500 text-white rounded-lg text-sm font-medium hover:bg-teal-600 transition-colors">Approve</button>
+                                        <button onClick={() => denyConsent(c.id)}
+                                            className="px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm font-medium hover:bg-red-100 transition-colors">Deny</button>
+                                    </div>
+                                )}
+
+                                {c.status === 'APPROVED' && (
+                                    <div className="flex items-center justify-between mt-3 pt-3 border-t border-gray-100">
+                                        <p className="text-xs text-gray-400">
+                                            Granted: {c.granted_at ? new Date(c.granted_at).toLocaleDateString() : 'N/A'}
+                                            {c.expires_at && ` · Expires: ${new Date(c.expires_at).toLocaleDateString()}`}
+                                        </p>
+                                        <button onClick={() => revokeConsent(c.id)}
+                                            className="px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm font-medium hover:bg-red-100 transition-colors">Revoke Access</button>
+                                    </div>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
