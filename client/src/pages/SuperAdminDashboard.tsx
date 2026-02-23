@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
-import { Hospital, PlatformAnalytics } from '../types';
+import type { Hospital, PlatformAnalytics } from '../types';
 import { Heart, LogOut, Building2, Users, FileText, Shield, Check } from 'lucide-react';
 
 export default function SuperAdminDashboard() {

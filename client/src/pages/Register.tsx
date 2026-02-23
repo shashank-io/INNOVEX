@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Heart, Loader2, Stethoscope, User, Building2, Shield } from 'lucide-react';
-import { UserRole } from '../types';
+import type { UserRole } from '../types';
 
 const roles: { value: UserRole; label: string; icon: React.ReactNode; desc: string }[] = [
     { value: 'PATIENT', label: 'Patient', icon: <User className="w-6 h-6" />, desc: 'View your records & manage consent' },
