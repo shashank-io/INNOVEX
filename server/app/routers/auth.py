@@ -159,6 +159,7 @@ async def get_me(current_user: dict = Depends(get_current_user)):
         patient = await patients_collection.find_one({"user_id": current_user["id"]})
         if patient:
             patient["id"] = str(patient["_id"])
+            del patient["_id"]
             patient_profile = patient
 
     return MeResponse(user=user_response, patient_profile=patient_profile)
