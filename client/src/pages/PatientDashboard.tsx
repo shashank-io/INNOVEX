@@ -110,7 +110,21 @@ export default function PatientDashboard() {
                     </div>
                 )}
 
-                {!patient && (
+                {!patient && user?.unique_id && (
+                    <div className="bg-gradient-to-r from-teal-500 to-emerald-600 rounded-2xl p-6 text-white mb-8 flex flex-col md:flex-row items-center gap-6">
+                        <div className="bg-white p-3 rounded-xl">
+                            <QRCodeSVG value={`MEDLEDGER|${user.unique_id}|${user.name}`} size={120} />
+                        </div>
+                        <div className="text-center md:text-left">
+                            <p className="text-teal-100 text-sm font-medium">Health ID</p>
+                            <p className="text-3xl font-bold tracking-wider mb-2">{user.unique_id}</p>
+                            <p className="text-teal-100">{user.name}</p>
+                            <p className="text-teal-200 text-sm mt-2">Complete your profile with a doctor to see full details.</p>
+                        </div>
+                    </div>
+                )}
+
+                {!patient && !user?.unique_id && (
                     <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 mb-8 text-amber-700">
                         <AlertTriangle className="w-6 h-6 mb-2" />
                         <p className="font-semibold">No patient profile found</p>
@@ -169,7 +183,7 @@ export default function PatientDashboard() {
                                         </div>
                                         <h3 className="font-semibold text-gray-900">{r.title}</h3>
                                         {r.description && <p className="text-sm text-gray-500 mt-1">{r.description}</p>}
-                                        <p className="text-xs text-gray-400 mt-2">Dr. {r.doctor_name}</p>
+                                        <p className="text-xs text-gray-400 mt-2">Dr. {r.doctor_name}{r.hospital_name ? ` · ${r.hospital_name}` : ''} · {new Date(r.created_at).toLocaleString()}</p>
                                         {r.medicines.length > 0 && (
                                             <div className="mt-2 space-y-1">
                                                 {r.medicines.map((m, i) => (

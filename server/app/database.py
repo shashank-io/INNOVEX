@@ -17,6 +17,7 @@ async def create_indexes():
     """Create database indexes on startup."""
     await users_collection.create_index("email", unique=True)
     await users_collection.create_index("phone", unique=True)
+    await users_collection.create_index("unique_id", unique=True, sparse=True)
     await patients_collection.create_index("health_id", unique=True)
     await patients_collection.create_index("user_id")
     await records_collection.create_index("patient_id")

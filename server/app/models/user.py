@@ -38,6 +38,7 @@ class UserResponse(BaseModel):
     email: str
     phone: str
     role: UserRole
+    unique_id: Optional[str] = None
     specialization: Optional[str] = None
     license_number: Optional[str] = None
     hospital_id: Optional[str] = None

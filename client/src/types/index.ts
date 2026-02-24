@@ -7,6 +7,7 @@ export interface User {
     email: string;
     phone: string;
     role: UserRole;
+    unique_id?: string;
     specialization?: string;
     license_number?: string;
     hospital_id?: string;
@@ -51,6 +52,7 @@ export interface MedicalRecord {
     patient_id: string;
     doctor_id: string;
     doctor_name: string;
+    hospital_name?: string;
     type: RecordType;
     title: string;
     description: string;

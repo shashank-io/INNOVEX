@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
-import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users, FileText } from 'lucide-react';
+import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users, FileText, CreditCard, Camera } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import { Html5Qrcode } from 'html5-qrcode';
 
 interface ActivePatient {
     consent_id: string;
@@ -10,10 +12,20 @@ interface ActivePatient {
     patient_health_id: string;
 }
 
+interface MyPatient {
+    patient_id: string;
+    patient_name: string;
+    patient_health_id: string;
+    last_visit: string;
+    record_count: number;
+    has_active_consent: boolean;
+}
+
 export default function DoctorDashboard() {
     const { user, logout } = useAuth();
     const [tab, setTab] = useState<'patients' | 'lookup' | 'register' | 'ai'>('patients');
     const [activePatients, setActivePatients] = useState<ActivePatient[]>([]);
+    const [myPatients, setMyPatients] = useState<MyPatient[]>([]);
     const [selectedPatient, setSelectedPatient] = useState<string | null>(null);
     const [patientTimeline, setPatientTimeline] = useState<{ patient: Record<string, unknown>; records: Record<string, unknown>[] } | null>(null);
 
@@ -22,6 +34,7 @@ export default function DoctorDashboard() {
     const [lookupResult, setLookupResult] = useState<Record<string, unknown> | null>(null);
     const [lookupError, setLookupError] = useState('');
     const [consentPurpose, setConsentPurpose] = useState('');
+    const [scanning, setScanning] = useState(false);
 
     // Register patient
     const [regForm, setRegForm] = useState({ name: '', phone: '', dob: '', gender: 'Male', blood_group: 'Unknown', allergies: '', emergency_contact: '' });
@@ -38,12 +51,19 @@ export default function DoctorDashboard() {
 
     const [loading, setLoading] = useState(false);
 
-    useEffect(() => { loadActivePatients(); }, []);
+    useEffect(() => { loadActivePatients(); loadMyPatients(); }, []);
 
     const loadActivePatients = async () => {
         try {
             const res = await api.get('/consent/active');
             setActivePatients(res.data);
+        } catch { /* silent */ }
+    };
+
+    const loadMyPatients = async () => {
+        try {
+            const res = await api.get('/patients/my-patients');
+            setMyPatients(res.data);
         } catch { /* silent */ }
     };
 
@@ -173,6 +193,25 @@ export default function DoctorDashboard() {
                 <h1 className="text-2xl font-bold text-gray-900 mb-1">Doctor Dashboard</h1>
                 <p className="text-gray-500 mb-6">{user?.specialization || 'General Practitioner'}</p>
 
+                {/* Doctor ID Card */}
+                {user?.unique_id && (
+                    <details className="bg-gradient-to-r from-teal-500 to-emerald-600 rounded-2xl p-6 text-white mb-8">
+                        <summary className="cursor-pointer flex items-center gap-2 font-semibold">
+                            <CreditCard className="w-5 h-5" /> My Doctor ID Card
+                        </summary>
+                        <div className="flex flex-col md:flex-row items-center gap-6 mt-4">
+                            <div className="bg-white p-3 rounded-xl">
+                                <QRCodeSVG value={`MEDLEDGER|DOC|${user.unique_id}|${user.name}`} size={120} />
+                            </div>
+                            <div className="text-center md:text-left">
+                                <p className="text-teal-100 text-sm font-medium">Doctor ID</p>
+                                <p className="text-3xl font-bold tracking-wider mb-2">{user.unique_id}</p>
+                                <p className="text-teal-100">Dr. {user.name} · {user.specialization || 'General Practitioner'}</p>
+                            </div>
+                        </div>
+                    </details>
+                )}
+
                 {/* Tabs */}
                 <div className="flex gap-1 bg-white rounded-xl p-1 border border-teal-100 mb-6 w-fit">
                     {([
@@ -202,6 +241,26 @@ export default function DoctorDashboard() {
                                 </button>
                             ))}
                             {activePatients.length === 0 && <p className="text-gray-400 text-sm">No active patients. Use Patient Lookup to request access.</p>}
+
+                            {/* Patient History */}
+                            {myPatients.length > 0 && (
+                                <>
+                                    <h3 className="font-semibold text-gray-700 mt-6 mb-3">Patient History ({myPatients.length})</h3>
+                                    {myPatients.map((p) => (
+                                        <button key={p.patient_id} onClick={() => p.has_active_consent && loadTimeline(p.patient_id)}
+                                            className={`w-full text-left p-4 rounded-xl border transition-all ${selectedPatient === p.patient_id ? 'border-teal-500 bg-teal-50' : 'border-gray-200 bg-white hover:border-teal-200'} ${!p.has_active_consent ? 'opacity-60' : ''}`}>
+                                            <div className="flex items-center justify-between">
+                                                <p className="font-semibold text-gray-900">{p.patient_name}</p>
+                                                <span className={`text-xs px-2 py-0.5 rounded-full ${p.has_active_consent ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
+                                                    {p.has_active_consent ? 'Active' : 'Expired'}
+                                                </span>
+                                            </div>
+                                            <p className="text-xs text-gray-400">{p.patient_health_id}</p>
+                                            <p className="text-xs text-gray-400 mt-1">{p.record_count} records · Last: {new Date(p.last_visit).toLocaleDateString()}</p>
+                                        </button>
+                                    ))}
+                                </>
+                            )}
                         </div>
 
                         {/* Timeline */}
@@ -269,6 +328,7 @@ export default function DoctorDashboard() {
                                                 </div>
                                                 <h4 className="font-semibold text-gray-900">{r.title as string}</h4>
                                                 {(r.description as string) && <p className="text-sm text-gray-500">{r.description as string}</p>}
+                                                <p className="text-xs text-gray-400 mt-2">Dr. {(r.doctor_name as string) || 'Unknown'}{r.hospital_name ? ` · ${r.hospital_name as string}` : ''} · {new Date(r.created_at as string).toLocaleString()}</p>
                                                 {(r.medicines as { name: string; dosage: string; duration: string }[])?.length > 0 && (
                                                     <div className="mt-2">{(r.medicines as { name: string; dosage: string; duration: string }[]).map((m, i) => (
                                                         <p key={i} className="text-sm text-gray-600">💊 {m.name} — {m.dosage} for {m.duration}</p>
@@ -300,7 +360,50 @@ export default function DoctorDashboard() {
                                 <button onClick={lookupPatient} className="px-5 py-2.5 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600">
                                     <Search className="w-4 h-4" />
                                 </button>
+                                <button
+                                    onClick={() => {
+                                        if (scanning) {
+                                            setScanning(false);
+                                            return;
+                                        }
+                                        setScanning(true);
+                                        setTimeout(() => {
+                                            const scanner = new Html5Qrcode('qr-reader');
+                                            scanner.start(
+                                                { facingMode: 'environment' },
+                                                { fps: 10, qrbox: { width: 250, height: 250 } },
+                                                (decodedText) => {
+                                                    // Parse MEDLEDGER|HEALTH_ID|NAME format
+                                                    const parts = decodedText.split('|');
+                                                    const healthId = parts.length >= 2 ? parts[1] : decodedText;
+                                                    setHealthIdSearch(healthId);
+                                                    scanner.stop().then(() => setScanning(false));
+                                                    // Auto-search
+                                                    setTimeout(() => {
+                                                        setLookupError('');
+                                                        setLookupResult(null);
+                                                        api.get(`/patients/lookup/${healthId}`)
+                                                            .then((res) => setLookupResult(res.data))
+                                                            .catch((err: unknown) => {
+                                                                const error = err as { response?: { data?: { detail?: string } } };
+                                                                setLookupError(error.response?.data?.detail || 'Not found');
+                                                            });
+                                                    }, 100);
+                                                },
+                                                () => { /* ignore scan errors */ },
+                                            ).catch(() => setScanning(false));
+                                        }, 100);
+                                    }}
+                                    className={`px-4 py-2.5 rounded-xl text-sm font-medium transition-colors ${scanning ? 'bg-red-500 text-white hover:bg-red-600' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
+                                    <Camera className="w-4 h-4" />
+                                </button>
                             </div>
+
+                            {scanning && (
+                                <div className="mb-4 rounded-xl overflow-hidden border border-teal-200">
+                                    <div id="qr-reader" style={{ width: '100%' }}></div>
+                                </div>
+                            )}
 
                             {lookupError && <p className="text-red-500 text-sm">{lookupError}</p>}
 

@@ -34,9 +34,19 @@ async def create_record(
     if not consent:
         raise HTTPException(status_code=403, detail="No active consent for this patient")
 
+    # Get hospital name if doctor is linked to one
+    hospital_name = None
+    if current_user.get("hospital_id"):
+        from app.database import hospitals_collection
+        hospital = await hospitals_collection.find_one({"_id": ObjectId(current_user["hospital_id"])})
+        if hospital:
+            hospital_name = hospital["name"]
+
     record_doc = {
         "patient_id": data.patient_id,
         "doctor_id": current_user["id"],
+        "doctor_name": current_user["name"],
+        "hospital_name": hospital_name,
         "type": data.type.value,
         "title": data.title,
         "description": data.description,

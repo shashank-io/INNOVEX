@@ -147,6 +147,48 @@ async def get_my_records(current_user: dict = Depends(require_role(["PATIENT"]))
     return result
 
 
+@router.get("/my-patients")
+async def get_my_patients(current_user: dict = Depends(require_role(["DOCTOR"]))):
+    """Get all patients this doctor has ever attended (created records for)."""
+    from app.database import consent_collection
+
+    # Get distinct patient IDs from records created by this doctor
+    pipeline = [
+        {"$match": {"doctor_id": current_user["id"]}},
+        {"$group": {
+            "_id": "$patient_id",
+            "last_visit": {"$max": "$created_at"},
+            "record_count": {"$sum": 1},
+        }},
+        {"$sort": {"last_visit": -1}},
+    ]
+    attended = await records_collection.aggregate(pipeline).to_list(200)
+
+    result = []
+    for entry in attended:
+        patient = await patients_collection.find_one({"_id": ObjectId(entry["_id"])})
+        if not patient:
+            continue
+
+        # Check if doctor currently has active consent
+        consent = await consent_collection.find_one({
+            "patient_id": entry["_id"],
+            "requester_id": current_user["id"],
+            "status": "APPROVED",
+        })
+
+        result.append({
+            "patient_id": entry["_id"],
+            "patient_name": patient["name"],
+            "patient_health_id": patient["health_id"],
+            "last_visit": entry["last_visit"],
+            "record_count": entry["record_count"],
+            "has_active_consent": consent is not None,
+        })
+
+    return result
+
+
 @router.get("/lookup/{health_id}")
 async def lookup_patient(
     health_id: str,

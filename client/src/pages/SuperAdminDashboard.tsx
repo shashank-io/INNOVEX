@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
 import type { Hospital, PlatformAnalytics } from '../types';
-import { Heart, LogOut, Building2, Users, FileText, Shield, Check } from 'lucide-react';
+import { Heart, LogOut, Building2, Users, FileText, Shield, Check, CreditCard } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 
 export default function SuperAdminDashboard() {
     const { user, logout } = useAuth();
@@ -49,6 +50,25 @@ export default function SuperAdminDashboard() {
             <div className="max-w-5xl mx-auto px-6 py-8">
                 <h1 className="text-2xl font-bold text-gray-900 mb-1">Super Admin</h1>
                 <p className="text-gray-500 mb-6">Platform-wide management</p>
+
+                {/* Super Admin ID Card */}
+                {user?.unique_id && (
+                    <details className="bg-gradient-to-r from-teal-500 to-emerald-600 rounded-2xl p-6 text-white mb-8">
+                        <summary className="cursor-pointer flex items-center gap-2 font-semibold">
+                            <CreditCard className="w-5 h-5" /> My Super Admin ID Card
+                        </summary>
+                        <div className="flex flex-col md:flex-row items-center gap-6 mt-4">
+                            <div className="bg-white p-3 rounded-xl">
+                                <QRCodeSVG value={`MEDLEDGER|SUP|${user.unique_id}|${user.name}`} size={120} />
+                            </div>
+                            <div className="text-center md:text-left">
+                                <p className="text-teal-100 text-sm font-medium">Super Admin ID</p>
+                                <p className="text-3xl font-bold tracking-wider mb-2">{user.unique_id}</p>
+                                <p className="text-teal-100">{user.name} · Platform Administrator</p>
+                            </div>
+                        </div>
+                    </details>
+                )}
 
                 <div className="flex gap-1 bg-white rounded-xl p-1 border border-teal-100 mb-6 w-fit">
                     {(['analytics', 'hospitals', 'audit'] as const).map((t) => (
