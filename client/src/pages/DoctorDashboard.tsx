@@ -5,6 +5,8 @@ import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users
 import { QRCodeSVG } from 'qrcode.react';
 import { Html5Qrcode } from 'html5-qrcode';
 
+const drName = (n: string) => (n?.startsWith('Dr.') || n?.startsWith('Dr ') ? n : `Dr. ${n}`);
+
 interface ActivePatient {
     consent_id: string;
     patient_id: string;
@@ -184,7 +186,7 @@ export default function DoctorDashboard() {
                     <span className="text-xl font-bold bg-gradient-to-r from-teal-600 to-emerald-600 bg-clip-text text-transparent">MedLedger</span>
                 </div>
                 <div className="flex items-center gap-3">
-                    <span className="text-sm text-gray-600">🩺 Dr. {user?.name}</span>
+                    <span className="text-sm text-gray-600">🩺 {drName(user?.name || '')}</span>
                     <button onClick={logout} className="p-2 text-gray-400 hover:text-red-500"><LogOut className="w-5 h-5" /></button>
                 </div>
             </nav>
@@ -206,7 +208,7 @@ export default function DoctorDashboard() {
                             <div className="text-center md:text-left">
                                 <p className="text-teal-100 text-sm font-medium">Doctor ID</p>
                                 <p className="text-3xl font-bold tracking-wider mb-2">{user.unique_id}</p>
-                                <p className="text-teal-100">Dr. {user.name} · {user.specialization || 'General Practitioner'}</p>
+                                <p className="text-teal-100">{drName(user.name)} · {user.specialization || 'General Practitioner'}</p>
                             </div>
                         </div>
                     </details>
@@ -328,7 +330,7 @@ export default function DoctorDashboard() {
                                                 </div>
                                                 <h4 className="font-semibold text-gray-900">{r.title as string}</h4>
                                                 {(r.description as string) && <p className="text-sm text-gray-500">{r.description as string}</p>}
-                                                <p className="text-xs text-gray-400 mt-2">Dr. {(r.doctor_name as string) || 'Unknown'}{r.hospital_name ? ` · ${r.hospital_name as string}` : ''} · {new Date(r.created_at as string).toLocaleString()}</p>
+                                                <p className="text-xs text-gray-400 mt-2">{drName((r.doctor_name as string) || 'Unknown')}{r.hospital_name ? ` · ${r.hospital_name as string}` : ''} · {new Date(r.created_at as string).toLocaleString()}</p>
                                                 {(r.medicines as { name: string; dosage: string; duration: string }[])?.length > 0 && (
                                                     <div className="mt-2">{(r.medicines as { name: string; dosage: string; duration: string }[]).map((m, i) => (
                                                         <p key={i} className="text-sm text-gray-600">💊 {m.name} — {m.dosage} for {m.duration}</p>

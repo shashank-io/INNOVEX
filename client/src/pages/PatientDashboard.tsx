@@ -5,6 +5,8 @@ import type { Patient, MedicalRecord, Consent } from '../types';
 import { QRCodeSVG } from 'qrcode.react';
 import { Heart, Shield, Clock, FileText, AlertTriangle, LogOut, ChevronRight } from 'lucide-react';
 
+const drName = (n: string) => (n?.startsWith('Dr.') || n?.startsWith('Dr ') ? n : `Dr. ${n}`);
+
 export default function PatientDashboard() {
     const { user, logout } = useAuth();
     const [patient, setPatient] = useState<Patient | null>(null);
@@ -183,7 +185,7 @@ export default function PatientDashboard() {
                                         </div>
                                         <h3 className="font-semibold text-gray-900">{r.title}</h3>
                                         {r.description && <p className="text-sm text-gray-500 mt-1">{r.description}</p>}
-                                        <p className="text-xs text-gray-400 mt-2">Dr. {r.doctor_name}{r.hospital_name ? ` · ${r.hospital_name}` : ''} · {new Date(r.created_at).toLocaleString()}</p>
+                                        <p className="text-xs text-gray-400 mt-2">{drName(r.doctor_name)}{r.hospital_name ? ` · ${r.hospital_name}` : ''} · {new Date(r.created_at).toLocaleString()}</p>
                                         {r.medicines.length > 0 && (
                                             <div className="mt-2 space-y-1">
                                                 {r.medicines.map((m, i) => (
@@ -207,7 +209,7 @@ export default function PatientDashboard() {
                             <div key={c.id} className="bg-white rounded-xl border border-teal-100 p-5">
                                 <div className="flex items-center justify-between mb-2">
                                     <div>
-                                        <p className="font-semibold text-gray-900">Dr. {c.requester_name}</p>
+                                        <p className="font-semibold text-gray-900">{drName(c.requester_name)}</p>
                                         <p className="text-sm text-gray-500">{c.purpose}</p>
                                     </div>
                                     <span className={`text-xs font-semibold px-3 py-1 rounded-lg ${c.status === 'APPROVED' ? 'bg-green-100 text-green-700' :
