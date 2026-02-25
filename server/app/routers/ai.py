@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from typing import List
 from bson import ObjectId
+from datetime import datetime
 
 from app.database import patients_collection, records_collection, consent_collection
 from app.middleware.rbac import require_role
@@ -36,6 +37,8 @@ async def summarize_patient(
     })
     if not consent:
         raise HTTPException(status_code=403, detail="No active consent for this patient")
+    if consent.get("expires_at") and consent["expires_at"] < datetime.utcnow():
+        raise HTTPException(status_code=403, detail="Consent has expired. Request new access from the patient.")
 
     patient = await patients_collection.find_one({"_id": ObjectId(patient_id)})
     if not patient:
@@ -80,6 +83,8 @@ async def ai_chat(
     })
     if not consent:
         raise HTTPException(status_code=403, detail="No active consent for this patient")
+    if consent.get("expires_at") and consent["expires_at"] < datetime.utcnow():
+        raise HTTPException(status_code=403, detail="Consent has expired. Request new access from the patient.")
 
     patient = await patients_collection.find_one({"_id": ObjectId(data.patient_id)})
     if not patient:

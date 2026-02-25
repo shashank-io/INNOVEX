@@ -9,6 +9,7 @@ class ConsentStatus(str, Enum):
     APPROVED = "APPROVED"
     DENIED = "DENIED"
     REVOKED = "REVOKED"
+    EXPIRED = "EXPIRED"
 
 
 class ConsentRequestCreate(BaseModel):

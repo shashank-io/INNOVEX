@@ -12,6 +12,7 @@ interface ActivePatient {
     patient_id: string;
     patient_name: string;
     patient_health_id: string;
+    expires_at?: string;
 }
 
 interface MyPatient {
@@ -21,19 +22,37 @@ interface MyPatient {
     last_visit: string;
     record_count: number;
     has_active_consent: boolean;
+    expires_at?: string;
 }
+
+
+
+const getTimeRemaining = (expiresAt: string | null | undefined): string | null => {
+    if (!expiresAt) return null;
+    const dateStr = expiresAt.endsWith('Z') ? expiresAt : `${expiresAt}Z`;
+    const diff = new Date(dateStr).getTime() - Date.now();
+    if (diff <= 0) return 'Expired';
+    const mins = Math.floor(diff / 60000);
+    const secs = Math.floor((diff % 60000) / 1000);
+    if (mins < 60) return `${mins}m ${secs}s`;
+    const hrs = Math.floor(mins / 60);
+    return `${hrs}h ${mins % 60}m`;
+};
 
 export default function DoctorDashboard() {
     const { user, logout } = useAuth();
-    const [tab, setTab] = useState<'patients' | 'lookup' | 'register' | 'ai'>('patients');
+    const [tab, setTab] = useState<'active' | 'history' | 'lookup' | 'register' | 'ai'>('active');
     const [activePatients, setActivePatients] = useState<ActivePatient[]>([]);
     const [myPatients, setMyPatients] = useState<MyPatient[]>([]);
+    const [searchTerm, setSearchTerm] = useState('');
     const [selectedPatient, setSelectedPatient] = useState<string | null>(null);
     const [patientTimeline, setPatientTimeline] = useState<{ patient: Record<string, unknown>; records: Record<string, unknown>[] } | null>(null);
+    const [tick, setTick] = useState(0);
+    const [pendingRequests, setPendingRequests] = useState<Set<string>>(new Set());
 
     // Lookup
     const [healthIdSearch, setHealthIdSearch] = useState('');
-    const [lookupResult, setLookupResult] = useState<Record<string, unknown> | null>(null);
+    const [lookupResult, setLookupResult] = useState<Record<string, unknown>[] | null>(null);
     const [lookupError, setLookupError] = useState('');
     const [consentPurpose, setConsentPurpose] = useState('');
     const [scanning, setScanning] = useState(false);
@@ -53,7 +72,24 @@ export default function DoctorDashboard() {
 
     const [loading, setLoading] = useState(false);
 
-    useEffect(() => { loadActivePatients(); loadMyPatients(); }, []);
+    useEffect(() => {
+        loadActivePatients();
+        loadMyPatients();
+        const interval = setInterval(() => setTick((t) => t + 1), 1000);
+        return () => clearInterval(interval);
+    }, []);
+
+    // Auto-lock feature: if viewing an active patient and time runs out
+    useEffect(() => {
+        if (selectedPatient && tab === 'active') {
+            const pat = activePatients.find(p => p.patient_id === selectedPatient);
+            if (pat && pat.expires_at && getTimeRemaining(pat.expires_at) === 'Expired') {
+                setSelectedPatient(null);
+                setPatientTimeline(null);
+                loadActivePatients(); // Refresh to move them to history
+            }
+        }
+    }, [tick, selectedPatient, tab, activePatients]);
 
     const loadActivePatients = async () => {
         try {
@@ -66,6 +102,12 @@ export default function DoctorDashboard() {
         try {
             const res = await api.get('/patients/my-patients');
             setMyPatients(res.data);
+
+            // Rehydrate pending requests state
+            const pendingIds = res.data.filter((p: any) => p.is_pending).map((p: any) => p.patient_id);
+            if (pendingIds.length > 0) {
+                setPendingRequests(prev => new Set([...prev, ...pendingIds]));
+            }
         } catch { /* silent */ }
     };
 
@@ -81,24 +123,52 @@ export default function DoctorDashboard() {
     };
 
     const lookupPatient = async () => {
+        if (!healthIdSearch.trim()) {
+            setLookupResult(null);
+            setLookupError('');
+            return;
+        }
         setLookupError('');
         setLookupResult(null);
         try {
-            const res = await api.get(`/patients/lookup/${healthIdSearch}`);
+            const res = await api.get(`/patients/lookup/${healthIdSearch.trim()}`);
             setLookupResult(res.data);
         } catch (err: unknown) {
             const error = err as { response?: { data?: { detail?: string } } };
             setLookupError(error.response?.data?.detail || 'Not found');
+            setLookupResult([]);
         }
     };
 
+    // Live search - triggers automatically as user types
+    useEffect(() => {
+        if (!healthIdSearch.trim()) {
+            setLookupResult(null);
+            setLookupError('');
+            return;
+        }
+
+        const delayDebounceFn = setTimeout(() => {
+            lookupPatient();
+        }, 400);
+
+        return () => clearTimeout(delayDebounceFn);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [healthIdSearch]);
+
     const requestConsent = async (patientId: string) => {
+        setPendingRequests(prev => new Set(prev).add(patientId));
         try {
             await api.post('/consent/request', { patient_id: patientId, purpose: consentPurpose || 'Medical consultation' });
-            alert('Consent request sent! Patient will approve with OTP.');
             setConsentPurpose('');
             loadActivePatients();
+            // Don't alert, the button changing state handles the UX
         } catch (err: unknown) {
+            setPendingRequests(prev => {
+                const newSet = new Set(prev);
+                newSet.delete(patientId);
+                return newSet;
+            });
             const error = err as { response?: { data?: { detail?: string } } };
             alert(error.response?.data?.detail || 'Failed');
         }
@@ -217,52 +287,61 @@ export default function DoctorDashboard() {
                 {/* Tabs */}
                 <div className="flex gap-1 bg-white rounded-xl p-1 border border-teal-100 mb-6 w-fit">
                     {([
-                        { key: 'patients', label: 'My Patients', icon: <Users className="w-4 h-4" /> },
+                        { key: 'active', label: 'Active Patients', icon: <Users className="w-4 h-4" /> },
+                        { key: 'history', label: 'Patient History', icon: <FileText className="w-4 h-4" /> },
                         { key: 'lookup', label: 'Patient Lookup', icon: <Search className="w-4 h-4" /> },
                         { key: 'register', label: 'Register Patient', icon: <Plus className="w-4 h-4" /> },
                         { key: 'ai', label: 'AI Assistant', icon: <Brain className="w-4 h-4" /> },
                     ] as const).map((t) => (
-                        <button key={t.key} onClick={() => setTab(t.key)}
-                            className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-1.5 ${tab === t.key ? 'bg-teal-500 text-white shadow-md' : 'text-gray-600 hover:bg-teal-50'}`}>
+                        <button key={t.key} onClick={() => { setTab(t.key); setSearchTerm(''); }}
+                            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${tab === t.key ? 'bg-teal-50 text-teal-700' : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'}`}>
                             {t.icon} {t.label}
                         </button>
                     ))}
                 </div>
 
-                {/* My Patients Tab */}
-                {tab === 'patients' && (
+                {/* Active Patients Tab */}
+                {tab === 'active' && (
                     <div className="grid md:grid-cols-3 gap-4">
-                        {/* Patient List */}
-                        <div className="space-y-2">
-                            <h3 className="font-semibold text-gray-700 mb-3">Active Patients ({activePatients.length})</h3>
-                            {activePatients.map((p) => (
-                                <button key={p.consent_id} onClick={() => loadTimeline(p.patient_id)}
-                                    className={`w-full text-left p-4 rounded-xl border transition-all ${selectedPatient === p.patient_id ? 'border-teal-500 bg-teal-50' : 'border-gray-200 bg-white hover:border-teal-200'}`}>
-                                    <p className="font-semibold text-gray-900">{p.patient_name}</p>
-                                    <p className="text-xs text-gray-400">{p.patient_health_id}</p>
-                                </button>
-                            ))}
-                            {activePatients.length === 0 && <p className="text-gray-400 text-sm">No active patients. Use Patient Lookup to request access.</p>}
+                        <div className="space-y-3 col-span-1">
+                            {/* Search Bar */}
+                            <div className="relative">
+                                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                <input
+                                    type="text"
+                                    placeholder="Search by Name or Health ID..."
+                                    value={searchTerm}
+                                    onChange={(e) => setSearchTerm(e.target.value)}
+                                    className="w-full pl-9 pr-4 py-2 bg-white border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                />
+                            </div>
 
-                            {/* Patient History */}
-                            {myPatients.length > 0 && (
-                                <>
-                                    <h3 className="font-semibold text-gray-700 mt-6 mb-3">Patient History ({myPatients.length})</h3>
-                                    {myPatients.map((p) => (
-                                        <button key={p.patient_id} onClick={() => p.has_active_consent && loadTimeline(p.patient_id)}
-                                            className={`w-full text-left p-4 rounded-xl border transition-all ${selectedPatient === p.patient_id ? 'border-teal-500 bg-teal-50' : 'border-gray-200 bg-white hover:border-teal-200'} ${!p.has_active_consent ? 'opacity-60' : ''}`}>
+                            {/* Patient List */}
+                            <div className="space-y-2">
+                                {activePatients
+                                    .filter(p => !p.expires_at || getTimeRemaining(p.expires_at) !== 'Expired')
+                                    .filter(p => p.patient_name.toLowerCase().includes(searchTerm.toLowerCase()) || p.patient_health_id.toLowerCase().includes(searchTerm.toLowerCase()))
+                                    .map((p) => (
+                                        <button key={p.consent_id} onClick={() => loadTimeline(p.patient_id)}
+                                            className={`w-full text-left p-4 rounded-xl border transition-all ${selectedPatient === p.patient_id ? 'border-teal-500 bg-teal-50' : 'border-gray-200 bg-white hover:border-teal-200'}`}>
                                             <div className="flex items-center justify-between">
                                                 <p className="font-semibold text-gray-900">{p.patient_name}</p>
-                                                <span className={`text-xs px-2 py-0.5 rounded-full ${p.has_active_consent ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
-                                                    {p.has_active_consent ? 'Active' : 'Expired'}
-                                                </span>
+                                                {p.expires_at && (
+                                                    <span className={`text-xs font-medium ${getTimeRemaining(p.expires_at) === 'Expired' ? 'text-red-500' : 'text-amber-600'}`}>
+                                                        ⏱ {getTimeRemaining(p.expires_at)}
+                                                    </span>
+                                                )}
                                             </div>
                                             <p className="text-xs text-gray-400">{p.patient_health_id}</p>
-                                            <p className="text-xs text-gray-400 mt-1">{p.record_count} records · Last: {new Date(p.last_visit).toLocaleDateString()}</p>
                                         </button>
                                     ))}
-                                </>
-                            )}
+                                {activePatients
+                                    .filter(p => !p.expires_at || getTimeRemaining(p.expires_at) !== 'Expired')
+                                    .filter(p => p.patient_name.toLowerCase().includes(searchTerm.toLowerCase()) || p.patient_health_id.toLowerCase().includes(searchTerm.toLowerCase()))
+                                    .length === 0 && (
+                                        <p className="text-gray-400 text-sm py-4 text-center">No active patients found.</p>
+                                    )}
+                            </div>
                         </div>
 
                         {/* Timeline */}
@@ -282,83 +361,301 @@ export default function DoctorDashboard() {
 
                                     {/* Add Record */}
                                     <details className="bg-white rounded-2xl border border-teal-100 p-5 mb-4">
-                                        <summary className="font-semibold text-gray-900 cursor-pointer flex items-center gap-2">
-                                            <Plus className="w-4 h-4 text-teal-500" /> Add Medical Record
+                                        <summary className="cursor-pointer font-semibold text-teal-700 flex items-center gap-2">
+                                            <Plus className="w-5 h-5" /> Add New Record
                                         </summary>
-                                        <form onSubmit={addRecord} className="mt-4 space-y-3">
-                                            <select value={recForm.type} onChange={(e) => setRecForm({ ...recForm, type: e.target.value })} className={inputClass}>
-                                                <option value="DIAGNOSIS">Diagnosis</option>
-                                                <option value="PRESCRIPTION">Prescription</option>
-                                                <option value="LAB_REPORT">Lab Report</option>
-                                                <option value="SURGERY">Surgery</option>
-                                                <option value="VACCINATION">Vaccination</option>
-                                                <option value="VITALS">Vitals</option>
-                                            </select>
-                                            <input value={recForm.title} onChange={(e) => setRecForm({ ...recForm, title: e.target.value })} placeholder="Title" required className={inputClass} />
-                                            <textarea value={recForm.description} onChange={(e) => setRecForm({ ...recForm, description: e.target.value })} placeholder="Description" rows={2} className={inputClass} />
-                                            <input type="date" value={recForm.record_date} onChange={(e) => setRecForm({ ...recForm, record_date: e.target.value })} className={inputClass} />
-
-                                            {recForm.type === 'PRESCRIPTION' && (
-                                                <div className="space-y-2">
-                                                    <p className="text-sm font-medium text-gray-700">Medicines</p>
-                                                    {recForm.medicines.map((m, i) => (
-                                                        <div key={i} className="grid grid-cols-3 gap-2">
-                                                            <input value={m.name} onChange={(e) => { const meds = [...recForm.medicines]; meds[i].name = e.target.value; setRecForm({ ...recForm, medicines: meds }); }} placeholder="Medicine" className={inputClass} />
-                                                            <input value={m.dosage} onChange={(e) => { const meds = [...recForm.medicines]; meds[i].dosage = e.target.value; setRecForm({ ...recForm, medicines: meds }); }} placeholder="Dosage" className={inputClass} />
-                                                            <input value={m.duration} onChange={(e) => { const meds = [...recForm.medicines]; meds[i].duration = e.target.value; setRecForm({ ...recForm, medicines: meds }); }} placeholder="Duration" className={inputClass} />
-                                                        </div>
-                                                    ))}
-                                                    <button type="button" onClick={() => setRecForm({ ...recForm, medicines: [...recForm.medicines, { name: '', dosage: '', duration: '' }] })}
-                                                        className="text-sm text-teal-600 font-medium">+ Add Medicine</button>
+                                        <form onSubmit={addRecord} className="mt-4 space-y-4">
+                                            <div className="grid grid-cols-2 gap-4">
+                                                <div>
+                                                    <label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
+                                                    <select required className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
+                                                        value={recForm.type} onChange={e => setRecForm({ ...recForm, type: e.target.value })}>
+                                                        <option value="DIAGNOSIS">Diagnosis</option>
+                                                        <option value="PRESCRIPTION">Prescription</option>
+                                                        <option value="LAB_REPORT">Lab Report</option>
+                                                        <option value="VACCINATION">Vaccination</option>
+                                                    </select>
                                                 </div>
-                                            )}
+                                                <div>
+                                                    <label className="block text-sm font-medium text-gray-700 mb-1">Date</label>
+                                                    <input type="date" required className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
+                                                        value={recForm.record_date} onChange={e => setRecForm({ ...recForm, record_date: e.target.value })} />
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
+                                                <input type="text" required placeholder="e.g. Annual Checkup" className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
+                                                    value={recForm.title} onChange={e => setRecForm({ ...recForm, title: e.target.value })} />
+                                            </div>
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Description / Notes</label>
+                                                <textarea required rows={3} placeholder="Detailed medical notes" className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
+                                                    value={recForm.description} onChange={e => setRecForm({ ...recForm, description: e.target.value })} />
+                                            </div>
 
-                                            <button type="submit" disabled={loading}
-                                                className="px-6 py-2.5 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600 transition-colors disabled:opacity-50">
-                                                {loading ? 'Saving...' : 'Save Record'}
-                                            </button>
+                                            {/* File Upload UI */}
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Attachments (Optional)</label>
+                                                <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:bg-gray-50 transition-colors">
+                                                    <div className="flex flex-col items-center justify-center">
+                                                        <Camera className="w-8 h-8 text-gray-400 mb-2" />
+                                                        <p className="text-sm text-gray-600 mb-1">Upload reports, X-rays, or prescriptions</p>
+                                                        <p className="text-xs text-gray-400 mb-4">PNG, JPG, PDF up to 10MB</p>
+                                                        <input type="file" id="record-file" className="hidden" accept="image/*,.pdf" />
+                                                        <label htmlFor="record-file" className="px-4 py-2 bg-white border border-gray-300 rounded-full text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50">
+                                                            Select File
+                                                        </label>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-2">Prescribed Medicines</label>
+                                                {recForm.medicines.map((m, i) => (
+                                                    <div key={i} className="flex gap-2 mb-2">
+                                                        <input type="text" placeholder="Medicine Name" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-1/3"
+                                                            value={m.name} onChange={e => { const nm = [...recForm.medicines]; nm[i].name = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
+                                                        <input type="text" placeholder="Dosage (e.g. 500mg)" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-1/3"
+                                                            value={m.dosage} onChange={e => { const nm = [...recForm.medicines]; nm[i].dosage = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
+                                                        <input type="text" placeholder="Duration (e.g. 5 days)" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-1/3"
+                                                            value={m.duration} onChange={e => { const nm = [...recForm.medicines]; nm[i].duration = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
+                                                        {i > 0 && <button type="button" onClick={() => { const nm = recForm.medicines.filter((_, idx) => idx !== i); setRecForm({ ...recForm, medicines: nm }); }} className="text-red-500 p-2">✕</button>}
+                                                    </div>
+                                                ))}
+                                                <button type="button" onClick={() => setRecForm({ ...recForm, medicines: [...recForm.medicines, { name: '', dosage: '', duration: '' }] })} className="text-sm text-teal-600 font-medium hover:underline">+ Add Medicine</button>
+                                            </div>
+                                            <button type="submit" className="w-full bg-teal-600 text-white font-bold py-3 rounded-xl hover:bg-teal-700 transition">Save Medical Record</button>
                                         </form>
                                     </details>
 
-                                    {/* Records Timeline */}
-                                    <div className="space-y-3">
-                                        {patientTimeline.records.map((r) => (
-                                            <div key={r.id as string} className="bg-white rounded-xl border border-teal-100 p-4">
-                                                <div className="flex items-center gap-2 mb-1">
-                                                    <span className={`text-xs font-semibold px-2 py-0.5 rounded-lg ${recordTypeColors[r.type as string] || 'bg-gray-100'}`}>{r.type as string}</span>
-                                                    <span className="text-xs text-gray-400">{r.record_date as string}</span>
+                                    {/* Timeline Records */}
+                                    <div className="space-y-4 relative before:absolute before:inset-0 before:ml-5 before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-gradient-to-b before:from-teal-100 before:to-transparent">
+                                        {patientTimeline.records.map((r: Record<string, unknown>) => (
+                                            <div key={r.id as string} className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group is-active">
+                                                <div className="flex items-center justify-center w-10 h-10 rounded-full border-4 border-white bg-teal-500 text-white shadow shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2">
+                                                    <FileText className="w-4 h-4" />
                                                 </div>
-                                                <h4 className="font-semibold text-gray-900">{r.title as string}</h4>
-                                                {(r.description as string) && <p className="text-sm text-gray-500">{r.description as string}</p>}
-                                                <p className="text-xs text-gray-400 mt-2">{drName((r.doctor_name as string) || 'Unknown')}{r.hospital_name ? ` · ${r.hospital_name as string}` : ''} · {new Date(r.created_at as string).toLocaleString()}</p>
-                                                {(r.medicines as { name: string; dosage: string; duration: string }[])?.length > 0 && (
-                                                    <div className="mt-2">{(r.medicines as { name: string; dosage: string; duration: string }[]).map((m, i) => (
-                                                        <p key={i} className="text-sm text-gray-600">💊 {m.name} — {m.dosage} for {m.duration}</p>
-                                                    ))}</div>
-                                                )}
+                                                <div className="w-[calc(100%-4rem)] md:w-[calc(50%-2.5rem)] bg-white p-5 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow">
+                                                    <div className="flex items-center justify-between mb-1">
+                                                        <span className={`text-xs font-semibold px-2.5 py-1 rounded-lg ${recordTypeColors[r.type as string] || 'bg-teal-50 text-teal-700'}`}>{r.type as string}</span>
+                                                        <span className="text-xs text-gray-400">{r.record_date as string}</span>
+                                                    </div>
+                                                    <h4 className="font-semibold text-gray-900">{r.title as string}</h4>
+                                                    {(r.description as string) && <p className="text-sm text-gray-500">{r.description as string}</p>}
+                                                    <p className="text-xs text-gray-400 mt-2">{drName((r.doctor_name as string) || 'Unknown')}{r.hospital_name ? ` · ${r.hospital_name as string}` : ''} · {new Date(r.created_at as string).toLocaleString()}</p>
+                                                    {(r.medicines as { name: string; dosage: string; duration: string }[])?.length > 0 && (
+                                                        <div className="mt-2 text-sm text-gray-600 bg-gray-50 p-3 rounded-xl border border-gray-100">
+                                                            <p className="font-semibold text-gray-700 mb-1">Prescription:</p>
+                                                            <ul className="list-disc list-inside space-y-0.5">
+                                                                {(r.medicines as { name: string; dosage: string; duration: string }[]).map((m, i) => (
+                                                                    <li key={i}>{m.name} — {m.dosage} for {m.duration}</li>
+                                                                ))}
+                                                            </ul>
+                                                        </div>
+                                                    )}
+                                                </div>
                                             </div>
                                         ))}
                                     </div>
+                                    {patientTimeline.records.length === 0 && <p className="text-center text-gray-500 py-12">No records found for this patient.</p>}
                                 </>
                             ) : (
-                                <div className="flex items-center justify-center h-64 text-gray-400">
-                                    <div className="text-center">
-                                        <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                                        <p>Select a patient to view their timeline</p>
-                                    </div>
+                                <div className="h-full flex flex-col items-center justify-center text-gray-400 py-12">
+                                    <FileText className="w-12 h-12 mb-4 opacity-20" />
+                                    <p>Select a patient to view their timeline</p>
                                 </div>
                             )}
                         </div>
                     </div>
                 )}
 
+                {/* Patient History Tab */}
+                {tab === 'history' && (
+                    <div className="grid md:grid-cols-3 gap-4">
+                        <div className="space-y-3 col-span-1">
+                            {/* Search Bar */}
+                            <div className="relative">
+                                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                <input
+                                    type="text"
+                                    placeholder="Search by Name or Health ID..."
+                                    value={searchTerm}
+                                    onChange={(e) => setSearchTerm(e.target.value)}
+                                    className="w-full pl-9 pr-4 py-2 bg-white border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                />
+                            </div>
+
+                            {/* Patient List */}
+                            <div className="space-y-2">
+                                {myPatients.filter(p => p.patient_name.toLowerCase().includes(searchTerm.toLowerCase()) || p.patient_health_id.toLowerCase().includes(searchTerm.toLowerCase())).length > 0 ? (
+                                    myPatients.filter(p => p.patient_name.toLowerCase().includes(searchTerm.toLowerCase()) || p.patient_health_id.toLowerCase().includes(searchTerm.toLowerCase())).map((p) => {
+                                        const isExpired = p.has_active_consent && p.expires_at && getTimeRemaining(p.expires_at) === 'Expired';
+                                        const canAccess = p.has_active_consent && (!p.expires_at || !isExpired);
+                                        return (
+                                            <div key={p.patient_id}
+                                                onClick={() => canAccess && loadTimeline(p.patient_id)}
+                                                className={`w-full text-left p-4 rounded-xl border transition-all ${canAccess ? 'cursor-pointer hover:border-teal-200' : ''} ${selectedPatient === p.patient_id ? 'border-teal-500 bg-teal-50' : 'border-gray-200 bg-white'} ${!canAccess ? 'opacity-80' : ''}`}>
+                                                <div className="flex items-center justify-between">
+                                                    <p className="font-semibold text-gray-900">{p.patient_name}</p>
+                                                    {canAccess ? (
+                                                        <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">
+                                                            ⏱ {getTimeRemaining(p.expires_at)}
+                                                        </span>
+                                                    ) : pendingRequests.has(p.patient_id) || (p as any).is_pending ? (
+                                                        <span className="text-xs px-3 py-1 bg-blue-100 text-blue-700 font-medium rounded-lg">
+                                                            Pending request...
+                                                        </span>
+                                                    ) : (
+                                                        <button
+                                                            onClick={(e) => { e.stopPropagation(); requestConsent(p.patient_id); }}
+                                                            className="text-xs px-3 py-1 bg-teal-600 hover:bg-teal-700 text-white font-medium rounded-lg transition-colors cursor-pointer"
+                                                        >
+                                                            Request Access
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                <p className="text-xs text-gray-400">{p.patient_health_id}</p>
+                                                <p className="text-xs text-gray-400 mt-1">{p.record_count} records · Last: {new Date(p.last_visit).toLocaleDateString()}</p>
+                                            </div>
+                                        );
+                                    })
+                                ) : (
+                                    <p className="text-gray-400 text-sm py-4 text-center">No historical patients found.</p>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Timeline */}
+                        <div className="md:col-span-2">
+                            {patientTimeline ? (
+                                <>
+                                    <div className="bg-white rounded-2xl border border-teal-100 p-5 mb-4">
+                                        <h3 className="font-bold text-gray-900 text-lg">{(patientTimeline.patient as Record<string, unknown>).name as string}</h3>
+                                        <p className="text-sm text-gray-500">{(patientTimeline.patient as Record<string, unknown>).health_id as string} · {(patientTimeline.patient as Record<string, unknown>).gender as string} · {(patientTimeline.patient as Record<string, unknown>).blood_group as string}</p>
+                                        {((patientTimeline.patient as Record<string, unknown>).allergies as string[])?.length > 0 && (
+                                            <div className="flex items-center gap-1 mt-2 text-amber-600">
+                                                <AlertTriangle className="w-4 h-4" />
+                                                <span className="text-sm font-medium">Allergies: {((patientTimeline.patient as Record<string, unknown>).allergies as string[]).join(', ')}</span>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Add Record */}
+                                    <details className="bg-white rounded-2xl border border-teal-100 p-5 mb-4">
+                                        <summary className="cursor-pointer font-semibold text-teal-700 flex items-center gap-2">
+                                            <Plus className="w-5 h-5" /> Add New Record
+                                        </summary>
+                                        <form onSubmit={addRecord} className="mt-4 space-y-4">
+                                            <div className="grid grid-cols-2 gap-4">
+                                                <div>
+                                                    <label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
+                                                    <select required className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
+                                                        value={recForm.type} onChange={e => setRecForm({ ...recForm, type: e.target.value })}>
+                                                        <option value="DIAGNOSIS">Diagnosis</option>
+                                                        <option value="PRESCRIPTION">Prescription</option>
+                                                        <option value="LAB_REPORT">Lab Report</option>
+                                                        <option value="VACCINATION">Vaccination</option>
+                                                    </select>
+                                                </div>
+                                                <div>
+                                                    <label className="block text-sm font-medium text-gray-700 mb-1">Date</label>
+                                                    <input type="date" required className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
+                                                        value={recForm.record_date} onChange={e => setRecForm({ ...recForm, record_date: e.target.value })} />
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
+                                                <input type="text" required placeholder="e.g. Annual Checkup" className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
+                                                    value={recForm.title} onChange={e => setRecForm({ ...recForm, title: e.target.value })} />
+                                            </div>
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Description / Notes</label>
+                                                <textarea required rows={3} placeholder="Detailed medical notes" className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
+                                                    value={recForm.description} onChange={e => setRecForm({ ...recForm, description: e.target.value })} />
+                                            </div>
+
+                                            {/* File Upload UI */}
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Attachments (Optional)</label>
+                                                <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:bg-gray-50 transition-colors">
+                                                    <div className="flex flex-col items-center justify-center">
+                                                        <Camera className="w-8 h-8 text-gray-400 mb-2" />
+                                                        <p className="text-sm text-gray-600 mb-1">Upload reports, X-rays, or prescriptions</p>
+                                                        <p className="text-xs text-gray-400 mb-4">PNG, JPG, PDF up to 10MB</p>
+                                                        <input type="file" id="record-file" className="hidden" accept="image/*,.pdf" />
+                                                        <label htmlFor="record-file" className="px-4 py-2 bg-white border border-gray-300 rounded-full text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50">
+                                                            Select File
+                                                        </label>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-2">Prescribed Medicines</label>
+                                                {recForm.medicines.map((m, i) => (
+                                                    <div key={i} className="flex gap-2 mb-2">
+                                                        <input type="text" placeholder="Medicine Name" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-1/3"
+                                                            value={m.name} onChange={e => { const nm = [...recForm.medicines]; nm[i].name = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
+                                                        <input type="text" placeholder="Dosage (e.g. 500mg)" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-1/3"
+                                                            value={m.dosage} onChange={e => { const nm = [...recForm.medicines]; nm[i].dosage = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
+                                                        <input type="text" placeholder="Duration (e.g. 5 days)" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-1/3"
+                                                            value={m.duration} onChange={e => { const nm = [...recForm.medicines]; nm[i].duration = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
+                                                        {i > 0 && <button type="button" onClick={() => { const nm = recForm.medicines.filter((_, idx) => idx !== i); setRecForm({ ...recForm, medicines: nm }); }} className="text-red-500 p-2">✕</button>}
+                                                    </div>
+                                                ))}
+                                                <button type="button" onClick={() => setRecForm({ ...recForm, medicines: [...recForm.medicines, { name: '', dosage: '', duration: '' }] })} className="text-sm text-teal-600 font-medium hover:underline">+ Add Medicine</button>
+                                            </div>
+                                            <button type="submit" className="w-full bg-teal-600 text-white font-bold py-3 rounded-xl hover:bg-teal-700 transition">Save Medical Record</button>
+                                        </form>
+                                    </details>
+
+                                    {/* Timeline Records */}
+                                    <div className="space-y-4 relative before:absolute before:inset-0 before:ml-5 before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-gradient-to-b before:from-teal-100 before:to-transparent">
+                                        {patientTimeline.records.map((r: Record<string, unknown>) => (
+                                            <div key={r.id as string} className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group is-active">
+                                                <div className="flex items-center justify-center w-10 h-10 rounded-full border-4 border-white bg-teal-500 text-white shadow shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2">
+                                                    <FileText className="w-4 h-4" />
+                                                </div>
+                                                <div className="w-[calc(100%-4rem)] md:w-[calc(50%-2.5rem)] bg-white p-5 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow">
+                                                    <div className="flex items-center justify-between mb-1">
+                                                        <span className={`text-xs font-semibold px-2.5 py-1 rounded-lg ${recordTypeColors[r.type as string] || 'bg-teal-50 text-teal-700'}`}>{r.type as string}</span>
+                                                        <span className="text-xs text-gray-400">{r.record_date as string}</span>
+                                                    </div>
+                                                    <h4 className="font-semibold text-gray-900">{r.title as string}</h4>
+                                                    {(r.description as string) && <p className="text-sm text-gray-500">{r.description as string}</p>}
+                                                    <p className="text-xs text-gray-400 mt-2">{drName((r.doctor_name as string) || 'Unknown')}{r.hospital_name ? ` · ${r.hospital_name as string}` : ''} · {new Date(r.created_at as string).toLocaleString()}</p>
+                                                    {(r.medicines as { name: string; dosage: string; duration: string }[])?.length > 0 && (
+                                                        <div className="mt-2 text-sm text-gray-600 bg-gray-50 p-3 rounded-xl border border-gray-100">
+                                                            <p className="font-semibold text-gray-700 mb-1">Prescription:</p>
+                                                            <ul className="list-disc list-inside space-y-0.5">
+                                                                {(r.medicines as { name: string; dosage: string; duration: string }[]).map((m, i) => (
+                                                                    <li key={i}>{m.name} — {m.dosage} for {m.duration}</li>
+                                                                ))}
+                                                            </ul>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                    {patientTimeline.records.length === 0 && <p className="text-center text-gray-500 py-12">No records found for this patient.</p>}
+                                </>
+                            ) : (
+                                <div className="h-full flex flex-col items-center justify-center text-gray-400 py-12">
+                                    <FileText className="w-12 h-12 mb-4 opacity-20" />
+                                    <p>Select a patient to view their timeline</p>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
                 {/* Lookup Tab */}
                 {tab === 'lookup' && (
                     <div className="max-w-lg">
                         <div className="bg-white rounded-2xl border border-teal-100 p-6">
-                            <h3 className="font-semibold text-gray-900 mb-4">Search Patient by Health ID</h3>
+                            <h3 className="font-semibold text-gray-900 mb-4">Search Patient by Name or Health ID</h3>
                             <div className="flex gap-2 mb-4">
-                                <input value={healthIdSearch} onChange={(e) => setHealthIdSearch(e.target.value)} placeholder="e.g., MED-8A3F-X9K2" className={`${inputClass} flex-1`} />
+                                <input value={healthIdSearch} onChange={(e) => setHealthIdSearch(e.target.value)} placeholder="e.g., Name or MED-0000-0000" className={`${inputClass} flex-1`} />
                                 <button onClick={lookupPatient} className="px-5 py-2.5 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600">
                                     <Search className="w-4 h-4" />
                                 </button>
@@ -409,19 +706,39 @@ export default function DoctorDashboard() {
 
                             {lookupError && <p className="text-red-500 text-sm">{lookupError}</p>}
 
-                            {lookupResult && (
-                                <div className="border border-teal-200 rounded-xl p-4 bg-teal-50">
-                                    <p className="font-semibold text-gray-900">{lookupResult.name as string}</p>
-                                    <p className="text-sm text-gray-500">{lookupResult.health_id as string} · {lookupResult.gender as string} · {lookupResult.blood_group as string}</p>
-                                    {(lookupResult.allergies as string[])?.length > 0 && (
-                                        <p className="text-sm text-amber-600 mt-1">⚠️ Allergies: {(lookupResult.allergies as string[]).join(', ')}</p>
-                                    )}
-                                    <div className="mt-3 pt-3 border-t border-teal-200">
-                                        <input value={consentPurpose} onChange={(e) => setConsentPurpose(e.target.value)} placeholder="Purpose (e.g., Medical consultation)" className={`${inputClass} mb-2`} />
-                                        <button onClick={() => requestConsent(lookupResult.id as string)}
-                                            className="px-5 py-2 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600">Request Access</button>
-                                    </div>
+                            {lookupResult && lookupResult.length > 0 && (
+                                <div className="space-y-4">
+                                    {lookupResult.map((patient: Record<string, unknown>) => {
+                                        const cStatus = patient.consent_status as string | null;
+                                        return (
+                                            <div key={patient.id as string} className="border border-teal-200 rounded-xl p-4 bg-teal-50">
+                                                <p className="font-semibold text-gray-900">{patient.name as string}</p>
+                                                <p className="text-sm text-gray-500">{patient.health_id as string} · {patient.gender as string} · {patient.blood_group as string}</p>
+                                                {(patient.allergies as string[])?.length > 0 && (
+                                                    <p className="text-sm text-amber-600 mt-1">⚠️ Allergies: {(patient.allergies as string[]).join(', ')}</p>
+                                                )}
+                                                <div className="mt-3 pt-3 border-t border-teal-200 flex items-center justify-between">
+                                                    {cStatus === 'APPROVED' ? (
+                                                        <span className="text-xs px-2.5 py-1 rounded-lg bg-green-100 text-green-700 font-medium">Access Active</span>
+                                                    ) : cStatus === 'PENDING' || pendingRequests.has(patient.id as string) ? (
+                                                        <span className="text-xs px-3 py-1 bg-blue-100 text-blue-700 font-medium rounded-lg">
+                                                            Pending request...
+                                                        </span>
+                                                    ) : (
+                                                        <div className="flex gap-2 w-full">
+                                                            <input value={consentPurpose} onChange={(e) => setConsentPurpose(e.target.value)} placeholder="Purpose (e.g., Medical consultation)" className={`${inputClass} !mb-0 flex-1`} />
+                                                            <button onClick={() => requestConsent(patient.id as string)}
+                                                                className="px-5 py-2 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600 whitespace-nowrap">Request Access</button>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
                                 </div>
+                            )}
+                            {lookupResult && lookupResult.length === 0 && (
+                                <p className="text-gray-500 text-sm py-4 text-center">No patients found matching your search.</p>
                             )}
                         </div>
                     </div>

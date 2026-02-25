@@ -7,6 +7,18 @@ import { Heart, Shield, Clock, FileText, AlertTriangle, LogOut, ChevronRight } f
 
 const drName = (n: string) => (n?.startsWith('Dr.') || n?.startsWith('Dr ') ? n : `Dr. ${n}`);
 
+const getTimeRemaining = (expiresAt: string | null | undefined): string | null => {
+    if (!expiresAt) return null;
+    const dateStr = expiresAt.endsWith('Z') ? expiresAt : `${expiresAt}Z`;
+    const diff = new Date(dateStr).getTime() - Date.now();
+    if (diff <= 0) return 'Expired';
+    const mins = Math.floor(diff / 60000);
+    const secs = Math.floor((diff % 60000) / 1000);
+    if (mins < 60) return `${mins}m ${secs}s`;
+    const hrs = Math.floor(mins / 60);
+    return `${hrs}h ${mins % 60}m`;
+};
+
 export default function PatientDashboard() {
     const { user, logout } = useAuth();
     const [patient, setPatient] = useState<Patient | null>(null);
@@ -14,9 +26,13 @@ export default function PatientDashboard() {
     const [consents, setConsents] = useState<Consent[]>([]);
     const [tab, setTab] = useState<'overview' | 'records' | 'consent'>('overview');
     const [otpInput, setOtpInput] = useState<Record<string, string>>({});
+    const [processingConsent, setProcessingConsent] = useState<Set<string>>(new Set());
+    const [, setTick] = useState(0);
 
     useEffect(() => {
         loadData();
+        const interval = setInterval(() => setTick((t) => t + 1), 1000);
+        return () => clearInterval(interval);
     }, []);
 
     const loadData = async () => {
@@ -33,32 +49,53 @@ export default function PatientDashboard() {
     };
 
     const approveConsent = async (id: string) => {
+        setProcessingConsent(prev => new Set(prev).add(id));
         try {
             await api.post(`/consent/approve/${id}`, { otp: otpInput[id] || '' });
             loadData();
         } catch (err: unknown) {
             const error = err as { response?: { data?: { detail?: string } } };
             alert(error.response?.data?.detail || 'Failed');
+        } finally {
+            setProcessingConsent(prev => {
+                const newSet = new Set(prev);
+                newSet.delete(id);
+                return newSet;
+            });
         }
     };
 
     const revokeConsent = async (id: string) => {
+        setProcessingConsent(prev => new Set(prev).add(id));
         try {
             await api.post(`/consent/revoke/${id}`);
             loadData();
         } catch (err: unknown) {
             const error = err as { response?: { data?: { detail?: string } } };
             alert(error.response?.data?.detail || 'Failed');
+        } finally {
+            setProcessingConsent(prev => {
+                const newSet = new Set(prev);
+                newSet.delete(id);
+                return newSet;
+            });
         }
     };
 
     const denyConsent = async (id: string) => {
+        setProcessingConsent(prev => new Set(prev).add(id));
         try {
             await api.post(`/consent/deny/${id}`);
             loadData();
         } catch (err: unknown) {
             const error = err as { response?: { data?: { detail?: string } } };
             alert(error.response?.data?.detail || 'Failed');
+        } finally {
+            setProcessingConsent(prev => {
+                const newSet = new Set(prev);
+                newSet.delete(id);
+                return newSet;
+            });
         }
     };
 
@@ -159,7 +196,9 @@ export default function PatientDashboard() {
                                 <Shield className="w-5 h-5 text-emerald-500" />
                                 <span className="font-semibold text-gray-900">Active Consents</span>
                             </div>
-                            <p className="text-3xl font-bold text-emerald-600">{consents.filter((c) => c.status === 'APPROVED').length}</p>
+                            <p className="text-3xl font-bold text-emerald-600">
+                                {consents.filter((c) => c.status === 'APPROVED' && getTimeRemaining(c.expires_at) !== 'Expired').length}
+                            </p>
                         </div>
                         <div className="bg-white rounded-2xl border border-teal-100 p-6">
                             <div className="flex items-center gap-3 mb-2">
@@ -212,11 +251,11 @@ export default function PatientDashboard() {
                                         <p className="font-semibold text-gray-900">{drName(c.requester_name)}</p>
                                         <p className="text-sm text-gray-500">{c.purpose}</p>
                                     </div>
-                                    <span className={`text-xs font-semibold px-3 py-1 rounded-lg ${c.status === 'APPROVED' ? 'bg-green-100 text-green-700' :
+                                    <span className={`text-xs font-semibold px-3 py-1 rounded-lg ${c.status === 'APPROVED' && getTimeRemaining(c.expires_at) !== 'Expired' ? 'bg-green-100 text-green-700' :
                                         c.status === 'PENDING' ? 'bg-amber-100 text-amber-700' :
-                                            c.status === 'REVOKED' ? 'bg-red-100 text-red-700' :
+                                            c.status === 'REVOKED' || c.status === 'DENIED' ? 'bg-red-100 text-red-700' :
                                                 'bg-gray-100 text-gray-700'
-                                        }`}>{c.status}</span>
+                                        }`}>{c.status === 'APPROVED' && getTimeRemaining(c.expires_at) === 'Expired' ? 'EXPIRED' : c.status}</span>
                                 </div>
 
                                 {c.status === 'PENDING' && (
@@ -224,20 +263,33 @@ export default function PatientDashboard() {
                                         <input type="text" placeholder="Enter OTP (123456)"
                                             value={otpInput[c.id] || ''}
                                             onChange={(e) => setOtpInput({ ...otpInput, [c.id]: e.target.value })}
-                                            className="px-3 py-2 rounded-lg border border-gray-200 text-sm flex-1" />
+                                            disabled={processingConsent.has(c.id)}
+                                            className="px-3 py-2 rounded-lg border border-gray-200 text-sm flex-1 disabled:opacity-50" />
                                         <button onClick={() => approveConsent(c.id)}
-                                            className="px-4 py-2 bg-teal-500 text-white rounded-lg text-sm font-medium hover:bg-teal-600 transition-colors">Approve</button>
+                                            disabled={processingConsent.has(c.id)}
+                                            className="px-4 py-2 bg-teal-500 text-white rounded-lg text-sm font-medium hover:bg-teal-600 transition-colors disabled:opacity-50">
+                                            {processingConsent.has(c.id) ? '...' : 'Approve'}
+                                        </button>
                                         <button onClick={() => denyConsent(c.id)}
-                                            className="px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm font-medium hover:bg-red-100 transition-colors">Deny</button>
+                                            disabled={processingConsent.has(c.id)}
+                                            className="px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm font-medium hover:bg-red-100 transition-colors disabled:opacity-50">
+                                            {processingConsent.has(c.id) ? '...' : 'Deny'}
+                                        </button>
                                     </div>
                                 )}
 
-                                {c.status === 'APPROVED' && (
+                                {c.status === 'APPROVED' && getTimeRemaining(c.expires_at) !== 'Expired' && (
                                     <div className="flex items-center justify-between mt-3 pt-3 border-t border-gray-100">
-                                        <p className="text-xs text-gray-400">
-                                            Granted: {c.granted_at ? new Date(c.granted_at).toLocaleDateString() : 'N/A'}
-                                            {c.expires_at && ` · Expires: ${new Date(c.expires_at).toLocaleDateString()}`}
-                                        </p>
+                                        <div>
+                                            <p className="text-xs text-gray-400">
+                                                Granted: {c.granted_at ? new Date(c.granted_at).toLocaleDateString() : 'N/A'}
+                                            </p>
+                                            {c.expires_at && (
+                                                <p className="text-xs font-medium mt-0.5 text-amber-600">
+                                                    ⏱ Expires in: {getTimeRemaining(c.expires_at)}
+                                                </p>
+                                            )}
+                                        </div>
                                         <button onClick={() => revokeConsent(c.id)}
                                             className="px-4 py-2 bg-red-50 text-red-600 rounded-lg text-sm font-medium hover:bg-red-100 transition-colors">Revoke Access</button>
                                     </div>

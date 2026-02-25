@@ -31,8 +31,8 @@ async def create_record(
         "requester_id": current_user["id"],
         "status": "APPROVED",
     })
-    if not consent:
-        raise HTTPException(status_code=403, detail="No active consent for this patient")
+    if not consent or (consent.get("expires_at") and consent["expires_at"] < datetime.utcnow()):
+        raise HTTPException(status_code=403, detail="No active consent for this patient or consent has expired")
 
     # Get hospital name if doctor is linked to one
     hospital_name = None
@@ -96,8 +96,8 @@ async def get_patient_records(
             "requester_id": current_user["id"],
             "status": "APPROVED",
         })
-        if not consent:
-            raise HTTPException(status_code=403, detail="No active consent")
+        if not consent or (consent.get("expires_at") and consent["expires_at"] < datetime.utcnow()):
+            raise HTTPException(status_code=403, detail="No active consent or consent has expired")
 
         await log_access(
             patient_id=patient_id,
@@ -146,8 +146,8 @@ async def get_record(
             "requester_id": current_user["id"],
             "status": "APPROVED",
         })
-        if not consent:
-            raise HTTPException(status_code=403, detail="No active consent")
+        if not consent or (consent.get("expires_at") and consent["expires_at"] < datetime.utcnow()):
+            raise HTTPException(status_code=403, detail="No active consent or consent has expired")
     elif current_user["role"] == "PATIENT":
         patient = await patients_collection.find_one({"user_id": current_user["id"]})
         if not patient or str(patient["_id"]) != record["patient_id"]:

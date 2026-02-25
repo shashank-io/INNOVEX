@@ -67,10 +67,10 @@ async def main():
     # ── Doctors ───────────────────────────────────────────────────
     print("👨‍⚕️ Creating 4 doctors...")
     doctor_data = [
-        {"name": "Dr. Arjun Mehta",    "email": "doctor@demo.com",  "phone": "9876543210", "spec": "Cardiology",        "lic": "MH-2024-00451", "days": 120},
-        {"name": "Dr. Priya Sharma",   "email": "doctor2@demo.com", "phone": "9876543211", "spec": "General Medicine",   "lic": "MH-2024-00789", "days": 100},
-        {"name": "Dr. Rohan Gupta",    "email": "doctor3@demo.com", "phone": "9876543212", "spec": "Orthopedics",        "lic": "DL-2023-01234", "days": 90},
-        {"name": "Dr. Ananya Iyer",    "email": "doctor4@demo.com", "phone": "9876543213", "spec": "Dermatology",        "lic": "KA-2024-00567", "days": 60},
+        {"name": "Arjun Mehta",    "email": "doctor@demo.com",  "phone": "9876543210", "spec": "Cardiology",        "lic": "MH-2024-00451", "days": 120},
+        {"name": "Priya Sharma",   "email": "doctor2@demo.com", "phone": "9876543211", "spec": "General Medicine",   "lic": "MH-2024-00789", "days": 100},
+        {"name": "Rohan Gupta",    "email": "doctor3@demo.com", "phone": "9876543212", "spec": "Orthopedics",        "lic": "DL-2023-01234", "days": 90},
+        {"name": "Ananya Iyer",    "email": "doctor4@demo.com", "phone": "9876543213", "spec": "Dermatology",        "lic": "KA-2024-00567", "days": 60},
     ]
     doc_ids = []
     doc_uids = []
@@ -151,22 +151,22 @@ async def main():
     # Doc2 (Rohan/Ortho):    Pat 4,5,7       Doc3 (Ananya/Derm):    Pat 5,8,9
     print("\n🔐 Creating consent records...")
     consent_map = [
-        (0, 0, "APPROVED", "Cardiac monitoring and treatment"),
-        (0, 1, "APPROVED", "Hypertension follow-up"),
-        (0, 2, "APPROVED", "Chest pain investigation"),
-        (0, 6, "APPROVED", "Post-cardiac stent care"),
-        (0, 9, "PENDING",  "Cardiac screening referral"),
-        (1, 1, "APPROVED", "General health checkup"),
-        (1, 3, "APPROVED", "Thyroid management"),
-        (1, 4, "APPROVED", "Fever and weakness evaluation"),
-        (2, 4, "APPROVED", "Knee injury treatment"),
-        (2, 5, "APPROVED", "Back pain management"),
-        (2, 7, "APPROVED", "Sports injury rehab"),
-        (3, 5, "APPROVED", "Acne treatment"),
-        (3, 8, "APPROVED", "Eczema management"),
-        (3, 9, "APPROVED", "Skin allergy assessment"),
+        (0, 0, "APPROVED", "Cardiac monitoring and treatment", 15),  # Expires in 15 mins (Active)
+        (0, 1, "APPROVED", "Hypertension follow-up", -5),            # Expired 5 mins ago (History)
+        (0, 2, "APPROVED", "Chest pain investigation", 10),          # Expires in 10 mins (Active)
+        (0, 6, "APPROVED", "Post-cardiac stent care", -10),          # Expired 10 mins ago (History)
+        (0, 9, "PENDING",  "Cardiac screening referral", 0),
+        (1, 1, "APPROVED", "General health checkup", 12),
+        (1, 3, "APPROVED", "Thyroid management", -2),
+        (1, 4, "APPROVED", "Fever and weakness evaluation", 8),
+        (2, 4, "APPROVED", "Knee injury treatment", 15),
+        (2, 5, "APPROVED", "Back pain management", -15),
+        (2, 7, "APPROVED", "Sports injury rehab", 5),
+        (3, 5, "APPROVED", "Acne treatment", 20),
+        (3, 8, "APPROVED", "Eczema management", -30),
+        (3, 9, "APPROVED", "Skin allergy assessment", 10),
     ]
-    for di, pi, status, purpose in consent_map:
+    for di, pi, status, purpose, expire_offset_mins in consent_map:
         await consent.insert_one({
             "patient_id": pat_profile_ids[pi],
             "requester_id": doc_ids[di],
@@ -176,6 +176,7 @@ async def main():
             "otp": "123456" if status == "PENDING" else None,
             "created_at": now - timedelta(days=50),
             "responded_at": now - timedelta(days=50) if status == "APPROVED" else None,
+            "expires_at": now + timedelta(minutes=expire_offset_mins) if status == "APPROVED" else None,
         })
     print(f"   ✅ Created {len(consent_map)} consent records")
 

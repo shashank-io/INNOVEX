@@ -177,6 +177,13 @@ async def get_my_patients(current_user: dict = Depends(require_role(["DOCTOR"]))
             "status": "APPROVED",
         })
 
+        # Check if doctor has a pending consent request
+        pending_consent = await consent_collection.find_one({
+            "patient_id": entry["_id"],
+            "requester_id": current_user["id"],
+            "status": "PENDING",
+        })
+
         result.append({
             "patient_id": entry["_id"],
             "patient_name": patient["name"],
@@ -184,30 +191,66 @@ async def get_my_patients(current_user: dict = Depends(require_role(["DOCTOR"]))
             "last_visit": entry["last_visit"],
             "record_count": entry["record_count"],
             "has_active_consent": consent is not None,
+            "is_pending": pending_consent is not None,
+            "expires_at": consent.get("expires_at") if consent else None,
         })
 
     return result
 
 
-@router.get("/lookup/{health_id}")
+@router.get("/lookup/{query}")
 async def lookup_patient(
-    health_id: str,
+    query: str,
     current_user: dict = Depends(require_role(["DOCTOR"])),
 ):
-    """Doctor looks up a patient by Health ID (basic info only)."""
-    patient = await patients_collection.find_one({"health_id": health_id.upper()})
-    if not patient:
+    """Doctor looks up a patient by Health ID or Name (basic info only)."""
+    import re
+    from datetime import datetime
+    from app.database import consent_collection
+    
+    regex = re.compile(query, re.IGNORECASE)
+    cursor = patients_collection.find({
+        "$or": [
+            {"health_id": query.upper()},
+            {"name": regex}
+        ]
+    }).limit(10)
+    
+    patients = await cursor.to_list(10)
+    if not patients:
         raise HTTPException(status_code=404, detail="Patient not found")
 
-    # Return limited info (no full records without consent)
-    return {
-        "id": str(patient["_id"]),
-        "health_id": patient["health_id"],
-        "name": patient["name"],
-        "gender": patient["gender"],
-        "blood_group": patient["blood_group"],
-        "allergies": patient.get("allergies", []),
-    }
+    results = []
+    for patient in patients:
+        consent = await consent_collection.find_one({
+            "patient_id": str(patient["_id"]),
+            "requester_id": current_user["id"]
+        }, sort=[("created_at", -1)])
+        
+        status = None
+        if consent:
+            status = consent["status"]
+            if status == "APPROVED" and consent.get("expires_at"):
+                exp_at = consent.get("expires_at")
+                if isinstance(exp_at, str):
+                    try:
+                        exp_at = datetime.fromisoformat(exp_at.replace('Z', '+00:00'))
+                    except ValueError:
+                        exp_at = None
+                if exp_at and exp_at.replace(tzinfo=None) < datetime.utcnow():
+                    status = "EXPIRED"
+
+        results.append({
+            "id": str(patient["_id"]),
+            "health_id": patient["health_id"],
+            "name": patient["name"],
+            "gender": patient["gender"],
+            "blood_group": patient["blood_group"],
+            "allergies": patient.get("allergies", []),
+            "consent_status": status,
+        })
+
+    return results
 
 
 @router.get("/{patient_id}/timeline")
@@ -230,7 +273,7 @@ async def get_patient_timeline(
             "requester_id": current_user["id"],
             "status": "APPROVED",
         })
-        if not consent:
+        if not consent or (consent.get("expires_at") and consent["expires_at"] < datetime.utcnow()):
             raise HTTPException(status_code=403, detail="No active consent. Request access first.")
 
         await log_access(

@@ -31,7 +31,20 @@ async def request_consent(
         "status": "APPROVED",
     })
     if existing:
-        raise HTTPException(status_code=400, detail="You already have active access")
+        exp_at = existing.get("expires_at")
+        if isinstance(exp_at, str):
+            try:
+                exp_at = datetime.fromisoformat(exp_at.replace('Z', '+00:00'))
+            except ValueError:
+                exp_at = None
+
+        if exp_at and exp_at.replace(tzinfo=None) < datetime.utcnow():
+            await consent_collection.update_one(
+                {"_id": existing["_id"]},
+                {"$set": {"status": "EXPIRED"}},
+            )
+        else:
+            raise HTTPException(status_code=400, detail="You already have active access")
 
     # Check for pending request
     pending = await consent_collection.find_one({
@@ -98,7 +111,7 @@ async def approve_consent(
         {"$set": {
             "status": "APPROVED",
             "granted_at": now,
-            "expires_at": now + timedelta(days=30),  # 30-day access
+            "expires_at": now + timedelta(minutes=20),  # 20-min access
         }},
     )
 
@@ -111,7 +124,7 @@ async def approve_consent(
         details=f"Approved access for doctor {consent['requester_id']}",
     )
 
-    return {"message": "Consent approved. Doctor now has 30-day access."}
+    return {"message": "Consent approved. Doctor now has 20-minute access."}
 
 
 @router.post("/deny/{consent_id}")
@@ -182,8 +195,23 @@ async def get_my_consents(current_user: dict = Depends(require_role(["PATIENT"])
         {"patient_id": patient_id}
     ).sort("created_at", -1).to_list(50)
 
+    now = datetime.utcnow()
     result = []
     for c in consents:
+        exp_at = c.get("expires_at")
+        if isinstance(exp_at, str):
+            try:
+                exp_at = datetime.fromisoformat(exp_at.replace('Z', '+00:00'))
+            except ValueError:
+                exp_at = None
+
+        if exp_at and exp_at.replace(tzinfo=None) < now and c["status"] == "APPROVED":
+            await consent_collection.update_one(
+                {"_id": c["_id"]},
+                {"$set": {"status": "EXPIRED"}},
+            )
+            c["status"] = "EXPIRED"
+
         requester = await users_collection.find_one({"_id": ObjectId(c["requester_id"])})
         result.append(ConsentResponse(
             id=str(c["_id"]),
@@ -210,8 +238,23 @@ async def get_active_consents(current_user: dict = Depends(require_role(["DOCTOR
         "status": "APPROVED",
     }).to_list(50)
 
+    now = datetime.utcnow()
     result = []
     for c in consents:
+        exp_at = c.get("expires_at")
+        if isinstance(exp_at, str):
+            try:
+                exp_at = datetime.fromisoformat(exp_at.replace('Z', '+00:00'))
+            except ValueError:
+                exp_at = None
+
+        if exp_at and exp_at.replace(tzinfo=None) < now:
+            await consent_collection.update_one(
+                {"_id": c["_id"]},
+                {"$set": {"status": "EXPIRED"}},
+            )
+            continue
+
         patient = await patients_collection.find_one({"_id": ObjectId(c["patient_id"])})
         if patient:
             result.append({
