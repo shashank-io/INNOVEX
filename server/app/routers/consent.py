@@ -111,7 +111,7 @@ async def approve_consent(
         {"$set": {
             "status": "APPROVED",
             "granted_at": now,
-            "expires_at": now + timedelta(minutes=20),  # 20-min access
+            "expires_at": now + timedelta(minutes=2),  # 20-min access
         }},
     )
 

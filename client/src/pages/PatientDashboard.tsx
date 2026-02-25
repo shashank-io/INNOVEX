@@ -24,7 +24,10 @@ export default function PatientDashboard() {
     const [patient, setPatient] = useState<Patient | null>(null);
     const [records, setRecords] = useState<MedicalRecord[]>([]);
     const [consents, setConsents] = useState<Consent[]>([]);
-    const [tab, setTab] = useState<'overview' | 'records' | 'consent'>('overview');
+    const [tab, setTab] = useState<'overview' | 'records' | 'consent'>(
+        (localStorage.getItem('patientTab') as any) || 'overview'
+    );
+    useEffect(() => { localStorage.setItem('patientTab', tab); }, [tab]);
     const [otpInput, setOtpInput] = useState<Record<string, string>>({});
     const [processingConsent, setProcessingConsent] = useState<Set<string>>(new Set());
     const [, setTick] = useState(0);

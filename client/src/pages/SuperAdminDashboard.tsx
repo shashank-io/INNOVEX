@@ -7,7 +7,10 @@ import { QRCodeSVG } from 'qrcode.react';
 
 export default function SuperAdminDashboard() {
     const { user, logout } = useAuth();
-    const [tab, setTab] = useState<'analytics' | 'hospitals' | 'audit'>('analytics');
+    const [tab, setTab] = useState<'analytics' | 'hospitals' | 'audit'>(
+        (localStorage.getItem('superAdminTab') as any) || 'analytics'
+    );
+    useEffect(() => { localStorage.setItem('superAdminTab', tab); }, [tab]);
     const [analytics, setAnalytics] = useState<PlatformAnalytics | null>(null);
     const [hospitals, setHospitals] = useState<Hospital[]>([]);
     const [logs, setLogs] = useState<Record<string, unknown>[]>([]);

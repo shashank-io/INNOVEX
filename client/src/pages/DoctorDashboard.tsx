@@ -41,7 +41,10 @@ const getTimeRemaining = (expiresAt: string | null | undefined): string | null =
 
 export default function DoctorDashboard() {
     const { user, logout } = useAuth();
-    const [tab, setTab] = useState<'active' | 'history' | 'lookup' | 'register' | 'ai'>('active');
+    const [tab, setTab] = useState<'active' | 'history' | 'lookup' | 'register' | 'ai'>(
+        (localStorage.getItem('doctorTab') as any) || 'active'
+    );
+    useEffect(() => { localStorage.setItem('doctorTab', tab); }, [tab]);
     const [activePatients, setActivePatients] = useState<ActivePatient[]>([]);
     const [myPatients, setMyPatients] = useState<MyPatient[]>([]);
     const [searchTerm, setSearchTerm] = useState('');
@@ -84,6 +87,7 @@ export default function DoctorDashboard() {
         if (selectedPatient && tab === 'active') {
             const pat = activePatients.find(p => p.patient_id === selectedPatient);
             if (pat && pat.expires_at && getTimeRemaining(pat.expires_at) === 'Expired') {
+                alert(`Access to ${pat.patient_name}'s records has expired. Your session has been automatically closed.`);
                 setSelectedPatient(null);
                 setPatientTimeline(null);
                 loadActivePatients(); // Refresh to move them to history

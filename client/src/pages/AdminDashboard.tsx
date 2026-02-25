@@ -9,7 +9,10 @@ interface LogEntry { id: string; accessor_role: string; action: string; resource
 
 export default function AdminDashboard() {
     const { user, logout } = useAuth();
-    const [tab, setTab] = useState<'doctors' | 'logs' | 'stats'>('doctors');
+    const [tab, setTab] = useState<'doctors' | 'logs' | 'stats'>(
+        (localStorage.getItem('adminTab') as any) || 'doctors'
+    );
+    useEffect(() => { localStorage.setItem('adminTab', tab); }, [tab]);
     const [doctors, setDoctors] = useState<Doctor[]>([]);
     const [logs, setLogs] = useState<LogEntry[]>([]);
     const [analytics, setAnalytics] = useState<Record<string, number>>({});
