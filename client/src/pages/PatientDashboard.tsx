@@ -3,7 +3,8 @@ import { useAuth } from '../context/AuthContext';
 import api from '../api';
 import type { Patient, MedicalRecord, Consent } from '../types';
 import { QRCodeSVG } from 'qrcode.react';
-import { Heart, Shield, Clock, FileText, AlertTriangle, LogOut, ChevronRight } from 'lucide-react';
+import { Heart, Shield, Clock, FileText, AlertTriangle, LogOut, ChevronRight, Download } from 'lucide-react';
+import { downloadIdCard } from '../utils/downloadIdCard';
 
 const drName = (n: string) => (n?.startsWith('Dr.') || n?.startsWith('Dr ') ? n : `Dr. ${n}`);
 
@@ -138,7 +139,7 @@ export default function PatientDashboard() {
                         <div className="bg-white p-3 rounded-xl">
                             <QRCodeSVG value={`MEDLEDGER|${patient.health_id}|${patient.name}`} size={120} />
                         </div>
-                        <div className="text-center md:text-left">
+                        <div className="text-center md:text-left flex-1">
                             <p className="text-teal-100 text-sm font-medium">Health ID</p>
                             <p className="text-3xl font-bold tracking-wider mb-2">{patient.health_id}</p>
                             <p className="text-teal-100">{patient.name} · {patient.gender} · {patient.blood_group}</p>
@@ -148,6 +149,19 @@ export default function PatientDashboard() {
                                     <span className="text-sm">Allergies: {patient.allergies.join(', ')}</span>
                                 </div>
                             )}
+                            <button
+                                onClick={() => downloadIdCard({
+                                    name: patient.name,
+                                    roleLabel: 'Patient',
+                                    uniqueId: patient.health_id,
+                                    subtitle: `${patient.gender} · ${patient.blood_group}`,
+                                    qrData: `MEDLEDGER|${patient.health_id}|${patient.name}`,
+                                    filename: patient.health_id,
+                                })}
+                                className="mt-3 flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-xl text-sm font-medium transition-colors"
+                            >
+                                <Download className="w-4 h-4" /> Download ID Card
+                            </button>
                         </div>
                     </div>
                 )}
@@ -157,11 +171,23 @@ export default function PatientDashboard() {
                         <div className="bg-white p-3 rounded-xl">
                             <QRCodeSVG value={`MEDLEDGER|${user.unique_id}|${user.name}`} size={120} />
                         </div>
-                        <div className="text-center md:text-left">
+                        <div className="text-center md:text-left flex-1">
                             <p className="text-teal-100 text-sm font-medium">Health ID</p>
                             <p className="text-3xl font-bold tracking-wider mb-2">{user.unique_id}</p>
                             <p className="text-teal-100">{user.name}</p>
                             <p className="text-teal-200 text-sm mt-2">Complete your profile with a doctor to see full details.</p>
+                            <button
+                                onClick={() => downloadIdCard({
+                                    name: user.name,
+                                    roleLabel: 'Patient',
+                                    uniqueId: user.unique_id!,
+                                    qrData: `MEDLEDGER|${user.unique_id}|${user.name}`,
+                                    filename: user.unique_id!,
+                                })}
+                                className="mt-3 flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-xl text-sm font-medium transition-colors"
+                            >
+                                <Download className="w-4 h-4" /> Download ID Card
+                            </button>
                         </div>
                     </div>
                 )}
