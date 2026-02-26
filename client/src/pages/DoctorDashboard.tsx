@@ -5,6 +5,7 @@ import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users
 import { downloadIdCard } from '../utils/downloadIdCard';
 import { QRCodeSVG } from 'qrcode.react';
 import { Html5Qrcode } from 'html5-qrcode';
+import LogoutModal from '../components/LogoutModal';
 
 const drName = (n: string) => (n?.startsWith('Dr.') || n?.startsWith('Dr ') ? n : `Dr. ${n}`);
 
@@ -42,6 +43,7 @@ const getTimeRemaining = (expiresAt: string | null | undefined): string | null =
 
 export default function DoctorDashboard() {
     const { user, logout } = useAuth();
+    const [showLogoutModal, setShowLogoutModal] = useState(false);
     const [tab, setTab] = useState<'active' | 'history' | 'lookup' | 'register' | 'ai'>(
         (localStorage.getItem('doctorTab') as any) || 'active'
     );
@@ -262,7 +264,7 @@ export default function DoctorDashboard() {
                 </div>
                 <div className="flex items-center gap-3">
                     <span className="text-sm text-gray-600">🩺 {drName(user?.name || '')}</span>
-                    <button onClick={logout} className="p-2 text-gray-400 hover:text-red-500"><LogOut className="w-5 h-5" /></button>
+                    <button onClick={() => setShowLogoutModal(true)} className="p-2 text-gray-400 hover:text-red-500"><LogOut className="w-5 h-5" /></button>
                 </div>
             </nav>
 
@@ -864,6 +866,7 @@ export default function DoctorDashboard() {
                     </div>
                 )}
             </div>
+            <LogoutModal isOpen={showLogoutModal} onClose={() => setShowLogoutModal(false)} onConfirm={logout} />
         </div>
     );
 }

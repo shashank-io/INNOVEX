@@ -4,6 +4,7 @@ import api from '../api';
 import type { Patient, MedicalRecord, Consent } from '../types';
 import { QRCodeSVG } from 'qrcode.react';
 import { Heart, Shield, Clock, FileText, AlertTriangle, LogOut, ChevronRight, Download } from 'lucide-react';
+import LogoutModal from '../components/LogoutModal';
 import { downloadIdCard } from '../utils/downloadIdCard';
 
 const drName = (n: string) => (n?.startsWith('Dr.') || n?.startsWith('Dr ') ? n : `Dr. ${n}`);
@@ -22,6 +23,7 @@ const getTimeRemaining = (expiresAt: string | null | undefined): string | null =
 
 export default function PatientDashboard() {
     const { user, logout } = useAuth();
+    const [showLogoutModal, setShowLogoutModal] = useState(false);
     const [patient, setPatient] = useState<Patient | null>(null);
     const [records, setRecords] = useState<MedicalRecord[]>([]);
     const [consents, setConsents] = useState<Consent[]>([]);
@@ -124,7 +126,7 @@ export default function PatientDashboard() {
                 </div>
                 <div className="flex items-center gap-3">
                     <span className="text-sm text-gray-600">👤 {user?.name}</span>
-                    <button onClick={logout} className="p-2 text-gray-400 hover:text-red-500 transition-colors"><LogOut className="w-5 h-5" /></button>
+                    <button onClick={() => setShowLogoutModal(true)} className="p-2 text-gray-400 hover:text-red-500 transition-colors"><LogOut className="w-5 h-5" /></button>
                 </div>
             </nav>
 
@@ -328,6 +330,7 @@ export default function PatientDashboard() {
                     </div>
                 )}
             </div>
+            <LogoutModal isOpen={showLogoutModal} onClose={() => setShowLogoutModal(false)} onConfirm={logout} />
         </div>
     );
 }

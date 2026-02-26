@@ -5,9 +5,11 @@ import type { Hospital, PlatformAnalytics } from '../types';
 import { Heart, LogOut, Building2, Users, FileText, Shield, Check, CreditCard, Download } from 'lucide-react';
 import { downloadIdCard } from '../utils/downloadIdCard';
 import { QRCodeSVG } from 'qrcode.react';
+import LogoutModal from '../components/LogoutModal';
 
 export default function SuperAdminDashboard() {
     const { user, logout } = useAuth();
+    const [showLogoutModal, setShowLogoutModal] = useState(false);
     const [tab, setTab] = useState<'analytics' | 'hospitals' | 'audit'>(
         (localStorage.getItem('superAdminTab') as any) || 'analytics'
     );
@@ -47,7 +49,7 @@ export default function SuperAdminDashboard() {
                 </div>
                 <div className="flex items-center gap-3">
                     <span className="text-sm text-gray-600">🏛 {user?.name}</span>
-                    <button onClick={logout} className="p-2 text-gray-400 hover:text-red-500"><LogOut className="w-5 h-5" /></button>
+                    <button onClick={() => setShowLogoutModal(true)} className="p-2 text-gray-400 hover:text-red-500"><LogOut className="w-5 h-5" /></button>
                 </div>
             </nav>
 
@@ -172,6 +174,7 @@ export default function SuperAdminDashboard() {
                     </div>
                 )}
             </div>
+            <LogoutModal isOpen={showLogoutModal} onClose={() => setShowLogoutModal(false)} onConfirm={logout} />
         </div>
     );
 }

@@ -4,12 +4,14 @@ import api from '../api';
 import { Heart, LogOut, Users, FileText, Clock, CreditCard, Download } from 'lucide-react';
 import { downloadIdCard } from '../utils/downloadIdCard';
 import { QRCodeSVG } from 'qrcode.react';
+import LogoutModal from '../components/LogoutModal';
 
 interface Doctor { id: string; name: string; email: string; specialization: string; license_number: string; }
 interface LogEntry { id: string; accessor_role: string; action: string; resource_type: string; details: string; timestamp: string; }
 
 export default function AdminDashboard() {
     const { user, logout } = useAuth();
+    const [showLogoutModal, setShowLogoutModal] = useState(false);
     const [tab, setTab] = useState<'doctors' | 'logs' | 'stats'>(
         (localStorage.getItem('adminTab') as any) || 'doctors'
     );
@@ -42,7 +44,7 @@ export default function AdminDashboard() {
                 </div>
                 <div className="flex items-center gap-3">
                     <span className="text-sm text-gray-600">🏥 {user?.name}</span>
-                    <button onClick={logout} className="p-2 text-gray-400 hover:text-red-500"><LogOut className="w-5 h-5" /></button>
+                    <button onClick={() => setShowLogoutModal(true)} className="p-2 text-gray-400 hover:text-red-500"><LogOut className="w-5 h-5" /></button>
                 </div>
             </nav>
 
@@ -156,6 +158,7 @@ export default function AdminDashboard() {
                     </div>
                 )}
             </div>
+            <LogoutModal isOpen={showLogoutModal} onClose={() => setShowLogoutModal(false)} onConfirm={logout} />
         </div>
     );
 }
