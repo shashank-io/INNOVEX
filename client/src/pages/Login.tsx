@@ -21,6 +21,8 @@ export default function Login() {
         } catch (err: unknown) {
             const error = err as { response?: { data?: { detail?: string } } };
             setError(error.response?.data?.detail || 'Login failed');
+            setEmail('');
+            setPassword('');
         } finally {
             setLoading(false);
         }
