@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
-import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users, FileText, CreditCard, Camera } from 'lucide-react';
+import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users, FileText, CreditCard, Camera, Download } from 'lucide-react';
+import { downloadIdCard } from '../utils/downloadIdCard';
 import { QRCodeSVG } from 'qrcode.react';
 import { Html5Qrcode } from 'html5-qrcode';
 
@@ -279,10 +280,23 @@ export default function DoctorDashboard() {
                             <div className="bg-white p-3 rounded-xl">
                                 <QRCodeSVG value={`MEDLEDGER|DOC|${user.unique_id}|${user.name}`} size={120} />
                             </div>
-                            <div className="text-center md:text-left">
+                            <div className="text-center md:text-left flex-1">
                                 <p className="text-teal-100 text-sm font-medium">Doctor ID</p>
                                 <p className="text-3xl font-bold tracking-wider mb-2">{user.unique_id}</p>
                                 <p className="text-teal-100">{drName(user.name)} · {user.specialization || 'General Practitioner'}</p>
+                                <button
+                                    onClick={() => downloadIdCard({
+                                        name: drName(user.name),
+                                        roleLabel: 'Doctor',
+                                        uniqueId: user.unique_id!,
+                                        subtitle: user.specialization || 'General Practitioner',
+                                        qrData: `MEDLEDGER|DOC|${user.unique_id}|${user.name}`,
+                                        filename: user.unique_id!,
+                                    })}
+                                    className="mt-3 flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-xl text-sm font-medium transition-colors"
+                                >
+                                    <Download className="w-4 h-4" /> Download ID Card
+                                </button>
                             </div>
                         </div>
                     </details>

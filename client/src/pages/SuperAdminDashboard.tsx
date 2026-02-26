@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
 import type { Hospital, PlatformAnalytics } from '../types';
-import { Heart, LogOut, Building2, Users, FileText, Shield, Check, CreditCard } from 'lucide-react';
+import { Heart, LogOut, Building2, Users, FileText, Shield, Check, CreditCard, Download } from 'lucide-react';
+import { downloadIdCard } from '../utils/downloadIdCard';
 import { QRCodeSVG } from 'qrcode.react';
 
 export default function SuperAdminDashboard() {
@@ -64,10 +65,23 @@ export default function SuperAdminDashboard() {
                             <div className="bg-white p-3 rounded-xl">
                                 <QRCodeSVG value={`MEDLEDGER|SUP|${user.unique_id}|${user.name}`} size={120} />
                             </div>
-                            <div className="text-center md:text-left">
+                            <div className="text-center md:text-left flex-1">
                                 <p className="text-teal-100 text-sm font-medium">Super Admin ID</p>
                                 <p className="text-3xl font-bold tracking-wider mb-2">{user.unique_id}</p>
                                 <p className="text-teal-100">{user.name} · Platform Administrator</p>
+                                <button
+                                    onClick={() => downloadIdCard({
+                                        name: user.name,
+                                        roleLabel: 'Super Admin',
+                                        uniqueId: user.unique_id!,
+                                        subtitle: 'Platform Administrator',
+                                        qrData: `MEDLEDGER|SUP|${user.unique_id}|${user.name}`,
+                                        filename: user.unique_id!,
+                                    })}
+                                    className="mt-3 flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-xl text-sm font-medium transition-colors"
+                                >
+                                    <Download className="w-4 h-4" /> Download ID Card
+                                </button>
                             </div>
                         </div>
                     </details>
