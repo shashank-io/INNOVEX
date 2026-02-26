@@ -69,6 +69,7 @@ export default function DoctorDashboard() {
 
     // Add Record
     const [recForm, setRecForm] = useState({ type: 'DIAGNOSIS', title: '', description: '', record_date: new Date().toISOString().split('T')[0], medicines: [{ name: '', dosage: '', duration: '' }] });
+    const [recordFile, setRecordFile] = useState<File | null>(null);
 
     // AI Chat
     const [aiMessages, setAiMessages] = useState<{ role: string; content: string }[]>([]);
@@ -205,7 +206,7 @@ export default function DoctorDashboard() {
         setLoading(true);
         try {
             const meds = recForm.medicines.filter((m) => m.name);
-            await api.post('/records/', {
+            const res = await api.post('/records/', {
                 patient_id: selectedPatient,
                 type: recForm.type,
                 title: recForm.title,
@@ -214,9 +215,20 @@ export default function DoctorDashboard() {
                 medicines: meds,
                 data: {},
             });
+
+            // Handle file upload if present
+            if (recordFile && res.data.id) {
+                const formData = new FormData();
+                formData.append('file', recordFile);
+                await api.post(`/records/${res.data.id}/upload`, formData, {
+                    headers: { 'Content-Type': 'multipart/form-data' }
+                });
+            }
+
             alert('Record created!');
             loadTimeline(selectedPatient);
             setRecForm({ type: 'DIAGNOSIS', title: '', description: '', record_date: new Date().toISOString().split('T')[0], medicines: [{ name: '', dosage: '', duration: '' }] });
+            setRecordFile(null);
         } catch (err: unknown) {
             const error = err as { response?: { data?: { detail?: string } } };
             alert(error.response?.data?.detail || 'Failed');
@@ -602,10 +614,25 @@ export default function DoctorDashboard() {
                                                         <Camera className="w-8 h-8 text-gray-400 mb-2" />
                                                         <p className="text-sm text-gray-600 mb-1">Upload reports, X-rays, or prescriptions</p>
                                                         <p className="text-xs text-gray-400 mb-4">PNG, JPG, PDF up to 10MB</p>
-                                                        <input type="file" id="record-file" className="hidden" accept="image/*,.pdf" />
-                                                        <label htmlFor="record-file" className="px-4 py-2 bg-white border border-gray-300 rounded-full text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50">
-                                                            Select File
-                                                        </label>
+
+                                                        {recordFile ? (
+                                                            <div className="flex items-center gap-2 bg-teal-50 px-4 py-2 rounded-lg border border-teal-200">
+                                                                <span className="text-sm font-medium text-teal-800 truncate max-w-[200px]">{recordFile.name}</span>
+                                                                <button type="button" onClick={() => setRecordFile(null)} className="text-red-500 hover:text-red-700 text-sm font-semibold pl-2 border-l border-teal-200">Remove</button>
+                                                            </div>
+                                                        ) : (
+                                                            <div className="flex gap-3">
+                                                                <input type="file" id="record-file" className="hidden" accept="image/*,.pdf" onChange={(e) => setRecordFile(e.target.files?.[0] || null)} />
+                                                                <label htmlFor="record-file" className="px-4 py-2 bg-white border border-gray-300 rounded-xl text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50 shadow-sm transition-colors">
+                                                                    Upload File
+                                                                </label>
+
+                                                                <input type="file" id="record-photo" className="hidden" accept="image/*" capture="environment" onChange={(e) => setRecordFile(e.target.files?.[0] || null)} />
+                                                                <label htmlFor="record-photo" className="px-4 py-2 bg-teal-50 border border-teal-200 rounded-xl text-sm font-medium text-teal-700 cursor-pointer hover:bg-teal-100 shadow-sm transition-colors">
+                                                                    Take Photo
+                                                                </label>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </div>
                                             </div>
