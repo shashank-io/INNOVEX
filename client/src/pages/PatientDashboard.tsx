@@ -33,6 +33,7 @@ export default function PatientDashboard() {
     useEffect(() => { localStorage.setItem('patientTab', tab); }, [tab]);
     const [otpInput, setOtpInput] = useState<Record<string, string>>({});
     const [processingConsent, setProcessingConsent] = useState<Set<string>>(new Set());
+    const [approvalDurations, setApprovalDurations] = useState<Record<string, number>>({});
     const [, setTick] = useState(0);
 
     useEffect(() => {
@@ -54,10 +55,13 @@ export default function PatientDashboard() {
         } catch { /* silent */ }
     };
 
-    const approveConsent = async (id: string) => {
+    const approveConsent = async (id: string, requestedDuration: number) => {
         setProcessingConsent(prev => new Set(prev).add(id));
         try {
-            await api.post(`/consent/approve/${id}`, { otp: otpInput[id] || '' });
+            await api.post(`/consent/approve/${id}`, {
+                otp: otpInput[id] || '',
+                duration: approvalDurations[id] || requestedDuration
+            });
             loadData();
         } catch (err: unknown) {
             const error = err as { response?: { data?: { detail?: string } } };
@@ -281,6 +285,9 @@ export default function PatientDashboard() {
                                     <div>
                                         <p className="font-semibold text-gray-900">{drName(c.requester_name)}</p>
                                         <p className="text-sm text-gray-500">{c.purpose}</p>
+                                        {c.status === 'PENDING' && (
+                                            <p className="text-xs text-amber-600 mt-1 font-medium">Requested Duration: {c.duration} mins</p>
+                                        )}
                                     </div>
                                     <span className={`text-xs font-semibold px-3 py-1 rounded-lg ${c.status === 'APPROVED' && getTimeRemaining(c.expires_at) !== 'Expired' ? 'bg-green-100 text-green-700' :
                                         c.status === 'PENDING' ? 'bg-amber-100 text-amber-700' :
@@ -290,13 +297,26 @@ export default function PatientDashboard() {
                                 </div>
 
                                 {c.status === 'PENDING' && (
-                                    <div className="flex items-center gap-2 mt-3 pt-3 border-t border-gray-100">
+                                    <div className="flex items-center gap-2 mt-3 pt-3 border-t border-gray-100 flex-wrap">
                                         <input type="text" placeholder="Enter OTP (123456)"
                                             value={otpInput[c.id] || ''}
                                             onChange={(e) => setOtpInput({ ...otpInput, [c.id]: e.target.value })}
                                             disabled={processingConsent.has(c.id)}
-                                            className="px-3 py-2 rounded-lg border border-gray-200 text-sm flex-1 disabled:opacity-50" />
-                                        <button onClick={() => approveConsent(c.id)}
+                                            className="px-3 py-2 rounded-lg border border-gray-200 text-sm flex-1 min-w-[120px] disabled:opacity-50" />
+
+                                        <select
+                                            className="px-3 py-2 bg-white border border-gray-200 rounded-lg text-sm text-gray-700 outline-none focus:border-teal-500 disabled:opacity-50"
+                                            value={approvalDurations[c.id] || c.duration}
+                                            onChange={(e) => setApprovalDurations({ ...approvalDurations, [c.id]: Number(e.target.value) })}
+                                            disabled={processingConsent.has(c.id)}
+                                        >
+                                            <option value={15}>15 min</option>
+                                            <option value={30}>30 min</option>
+                                            <option value={45}>45 min</option>
+                                            <option value={60}>1 hour</option>
+                                        </select>
+
+                                        <button onClick={() => approveConsent(c.id, c.duration)}
                                             disabled={processingConsent.has(c.id)}
                                             className="px-4 py-2 bg-teal-500 text-white rounded-lg text-sm font-medium hover:bg-teal-600 transition-colors disabled:opacity-50">
                                             {processingConsent.has(c.id) ? '...' : 'Approve'}

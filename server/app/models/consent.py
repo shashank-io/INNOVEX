@@ -15,10 +15,12 @@ class ConsentStatus(str, Enum):
 class ConsentRequestCreate(BaseModel):
     patient_id: str
     purpose: str = Field(..., min_length=1, max_length=500)
+    duration: int
 
 
 class ConsentApprove(BaseModel):
     otp: str
+    duration: Optional[int] = None
 
 
 class ConsentResponse(BaseModel):
@@ -30,6 +32,7 @@ class ConsentResponse(BaseModel):
     requester_name: str = ""
     status: ConsentStatus
     purpose: str
+    duration: int
     granted_at: Optional[datetime] = None
     expires_at: Optional[datetime] = None
     created_at: datetime

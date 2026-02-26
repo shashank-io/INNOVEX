@@ -75,6 +75,7 @@ export interface Consent {
     requester_name: string;
     status: ConsentStatus;
     purpose: string;
+    duration: number;
     granted_at?: string;
     expires_at?: string;
     created_at: string;

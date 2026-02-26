@@ -61,6 +61,7 @@ export default function DoctorDashboard() {
     const [lookupResult, setLookupResult] = useState<Record<string, unknown>[] | null>(null);
     const [lookupError, setLookupError] = useState('');
     const [consentPurpose, setConsentPurpose] = useState('');
+    const [consentDuration, setConsentDuration] = useState<number>(30);
     const [scanning, setScanning] = useState(false);
 
     // Register patient
@@ -167,7 +168,7 @@ export default function DoctorDashboard() {
     const requestConsent = async (patientId: string) => {
         setPendingRequests(prev => new Set(prev).add(patientId));
         try {
-            await api.post('/consent/request', { patient_id: patientId, purpose: consentPurpose || 'Medical consultation' });
+            await api.post('/consent/request', { patient_id: patientId, purpose: consentPurpose || 'Medical consultation', duration: consentDuration });
             setConsentPurpose('');
             loadActivePatients();
             // Don't alert, the button changing state handles the UX
@@ -538,12 +539,24 @@ export default function DoctorDashboard() {
                                                             Pending request...
                                                         </span>
                                                     ) : (
-                                                        <button
-                                                            onClick={(e) => { e.stopPropagation(); requestConsent(p.patient_id); }}
-                                                            className="text-xs px-3 py-1 bg-teal-600 hover:bg-teal-700 text-white font-medium rounded-lg transition-colors cursor-pointer"
-                                                        >
-                                                            Request Access
-                                                        </button>
+                                                        <div className="flex flex-col sm:flex-row items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                                            <select
+                                                                className="text-xs px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg outline-none text-gray-700 focus:border-teal-500"
+                                                                value={consentDuration}
+                                                                onChange={(e) => setConsentDuration(Number(e.target.value))}
+                                                            >
+                                                                <option value={15}>15 min</option>
+                                                                <option value={30}>30 min</option>
+                                                                <option value={45}>45 min</option>
+                                                                <option value={60}>1 hour</option>
+                                                            </select>
+                                                            <button
+                                                                onClick={() => requestConsent(p.patient_id)}
+                                                                className="w-full sm:w-auto px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium rounded-xl transition-colors shadow-sm shadow-teal-200"
+                                                            >
+                                                                Request Access
+                                                            </button>
+                                                        </div>
                                                     )}
                                                 </div>
                                                 <p className="text-xs text-gray-400">{p.patient_health_id}</p>

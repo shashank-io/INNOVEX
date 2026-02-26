@@ -61,6 +61,7 @@ async def request_consent(
         "status": "PENDING",
         "otp": MOCK_OTP,
         "purpose": data.purpose,
+        "duration": data.duration,
         "granted_at": None,
         "expires_at": None,
         "created_at": datetime.utcnow(),
@@ -77,6 +78,7 @@ async def request_consent(
         requester_name=current_user["name"],
         status=ConsentStatus.PENDING,
         purpose=data.purpose,
+        duration=data.duration,
         created_at=consent_doc["created_at"],
     )
 
@@ -106,12 +108,13 @@ async def approve_consent(
 
     # Approve
     now = datetime.utcnow()
+    granted_duration = data.duration if data.duration else consent.get("duration", 30)
     await consent_collection.update_one(
         {"_id": ObjectId(consent_id)},
         {"$set": {
             "status": "APPROVED",
             "granted_at": now,
-            "expires_at": now + timedelta(minutes=2),  # 20-min access
+            "expires_at": now + timedelta(minutes=granted_duration),
         }},
     )
 
@@ -124,7 +127,7 @@ async def approve_consent(
         details=f"Approved access for doctor {consent['requester_id']}",
     )
 
-    return {"message": "Consent approved. Doctor now has 20-minute access."}
+    return {"message": f"Consent approved. Doctor now has {granted_duration}-minute access."}
 
 
 @router.post("/deny/{consent_id}")
@@ -222,6 +225,7 @@ async def get_my_consents(current_user: dict = Depends(require_role(["PATIENT"])
             requester_name=requester["name"] if requester else "Unknown",
             status=c["status"],
             purpose=c["purpose"],
+            duration=c.get("duration", 30),
             granted_at=c.get("granted_at"),
             expires_at=c.get("expires_at"),
             created_at=c["created_at"],
