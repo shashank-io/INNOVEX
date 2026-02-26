@@ -29,8 +29,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
     }, [token]);
 
-    const login = async (email: string, password: string) => {
-        const res = await api.post<AuthResponse>('/auth/login', { email, password });
+    const login = async (identifier: string, password: string) => {
+        const res = await api.post<AuthResponse>('/auth/login', { identifier, password });
         localStorage.setItem('token', res.data.access_token);
         localStorage.setItem('user', JSON.stringify(res.data.user));
         setToken(res.data.access_token);

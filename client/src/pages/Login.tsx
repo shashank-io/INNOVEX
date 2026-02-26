@@ -6,7 +6,7 @@ import { Heart, Loader2 } from 'lucide-react';
 export default function Login() {
     const { login } = useAuth();
     const navigate = useNavigate();
-    const [email, setEmail] = useState('');
+    const [identifier, setIdentifier] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
@@ -16,12 +16,11 @@ export default function Login() {
         setError('');
         setLoading(true);
         try {
-            await login(email, password);
+            await login(identifier, password);
             navigate('/dashboard');
         } catch (err: unknown) {
             const error = err as { response?: { data?: { detail?: string } } };
             setError(error.response?.data?.detail || 'Login failed');
-            setEmail('');
             setPassword('');
         } finally {
             setLoading(false);
@@ -44,14 +43,15 @@ export default function Login() {
 
                 <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-teal-100 p-8 shadow-xl shadow-teal-50">
                     {error && (
-                        <div className="bg-red-50 text-red-600 px-4 py-3 rounded-xl text-sm mb-4">{error}</div>
+                        <div className="bg-red-50 text-red-600 px-4 py-3 rounded-xl text-sm mb-4 animate-fadeIn">{error}</div>
                     )}
 
                     <div className="space-y-4">
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1.5">Email</label>
-                            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder="doctor@hospital.com"
+                            <label className="block text-sm font-medium text-gray-700 mb-1.5">Email / License No. / Aadhaar No. / Health ID</label>
+                            <input type="text" value={identifier} onChange={(e) => setIdentifier(e.target.value)} required placeholder="Enter your identifier"
                                 className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-teal-400 focus:ring-2 focus:ring-teal-100 outline-none transition-all" />
+                            <p className="text-xs text-gray-400 mt-1">Use your Email, License Number, Aadhaar Number, or Health ID</p>
                         </div>
                         <div>
                             <label className="block text-sm font-medium text-gray-700 mb-1.5">Password</label>

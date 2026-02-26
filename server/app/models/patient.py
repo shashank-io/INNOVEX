@@ -11,13 +11,15 @@ class Address(BaseModel):
 class PatientCreate(BaseModel):
     """Doctor creates a patient profile."""
     name: str = Field(..., min_length=2, max_length=100)
-    phone: str = Field(..., min_length=10, max_length=15)
-    dob: date
-    gender: str = Field(..., pattern="^(Male|Female|Other)$")
+    aadhaar_number: str = Field(..., min_length=12, max_length=12)
+    password: str = Field(..., min_length=6)  # Doctor sets password for patient
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    dob: Optional[date] = None
+    gender: str = Field(default="Unknown")
     blood_group: str = Field(default="Unknown")
     allergies: List[str] = []
     emergency_contact: str = ""
-    address: Address = Address()
 
 
 class PatientUpdate(BaseModel):
@@ -32,11 +34,12 @@ class PatientResponse(BaseModel):
     registered_by: str
     health_id: str
     name: str
-    phone: str
-    dob: date
+    aadhaar_masked: str = ""
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    dob: Optional[date] = None
     gender: str
     blood_group: str
     allergies: List[str]
     emergency_contact: str
-    address: Address
     created_at: datetime

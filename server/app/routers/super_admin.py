@@ -4,7 +4,7 @@ from bson import ObjectId
 
 from app.database import (
     hospitals_collection, users_collection, patients_collection,
-    records_collection, access_logs_collection
+    records_collection, access_logs_collection, doctor_affiliations_collection
 )
 from app.models.hospital import HospitalCreate, HospitalResponse
 from app.middleware.rbac import require_role
@@ -77,6 +77,118 @@ async def approve_hospital(
         raise HTTPException(status_code=404, detail="Hospital not found")
 
     return {"message": "Hospital approved"}
+
+
+@router.get("/clinic-requests")
+async def list_clinic_requests(current_user: dict = Depends(require_role(["SUPER_ADMIN"]))):
+    """List all pending clinic access requests from doctors."""
+    requests = await doctor_affiliations_collection.find({
+        "type": "CLINIC",
+        "status": "PENDING",
+    }).sort("created_at", -1).to_list(100)
+
+    return [
+        {
+            "id": str(r["_id"]),
+            "doctor_id": r["doctor_id"],
+            "doctor_name": r.get("doctor_name", ""),
+            "doctor_license": r.get("doctor_license", ""),
+            "created_at": r["created_at"],
+        }
+        for r in requests
+    ]
+
+
+@router.post("/clinic-requests/{request_id}/approve")
+async def approve_clinic_request(
+    request_id: str,
+    current_user: dict = Depends(require_role(["SUPER_ADMIN"])),
+):
+    """Approve a clinic access request."""
+    result = await doctor_affiliations_collection.update_one(
+        {"_id": ObjectId(request_id), "type": "CLINIC", "status": "PENDING"},
+        {"$set": {"status": "APPROVED", "approved_at": datetime.utcnow()}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Request not found")
+    return {"message": "Clinic access approved"}
+
+
+@router.post("/clinic-requests/{request_id}/reject")
+async def reject_clinic_request(
+    request_id: str,
+    current_user: dict = Depends(require_role(["SUPER_ADMIN"])),
+):
+    """Reject a clinic access request."""
+    result = await doctor_affiliations_collection.update_one(
+        {"_id": ObjectId(request_id), "type": "CLINIC", "status": "PENDING"},
+        {"$set": {"status": "REJECTED"}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Request not found")
+    return {"message": "Clinic access rejected"}
+
+
+@router.post("/hospitals/{hospital_id}/create-admin")
+async def create_hospital_admin(
+    hospital_id: str,
+    data: dict,
+    current_user: dict = Depends(require_role(["SUPER_ADMIN"])),
+):
+    """Super Admin creates a Hospital Admin account for a specific hospital."""
+    from app.utils.hashing import hash_password
+    from app.services.health_id import generate_admin_id
+
+    # Verify hospital exists
+    hospital = await hospitals_collection.find_one({"_id": ObjectId(hospital_id)})
+    if not hospital:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+
+    name = data.get("name", "").strip()
+    email = data.get("email", "").strip()
+    phone = data.get("phone", "").strip()
+    password = data.get("password", "").strip()
+
+    if not all([name, email, phone, password]):
+        raise HTTPException(status_code=400, detail="All fields are required: name, email, phone, password")
+
+    if len(password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+
+    # Check duplicates
+    if await users_collection.find_one({"email": email}):
+        raise HTTPException(status_code=400, detail="Email already registered")
+
+    # Generate unique admin ID
+    unique_id = generate_admin_id()
+    while await users_collection.find_one({"unique_id": unique_id}):
+        unique_id = generate_admin_id()
+
+    admin_doc = {
+        "name": name,
+        "email": email,
+        "phone": phone,
+        "password_hash": hash_password(password),
+        "role": "HOSPITAL_ADMIN",
+        "unique_id": unique_id,
+        "hospital_id": hospital_id,
+        "specialization": None,
+        "license_number": None,
+        "state": None,
+        "aadhaar_verified": False,
+        "license_verified": False,
+        "phone_verified": True,
+        "created_at": datetime.utcnow(),
+    }
+
+    result = await users_collection.insert_one(admin_doc)
+
+    return {
+        "message": f"Hospital Admin '{name}' created for {hospital['name']}",
+        "admin_id": str(result.inserted_id),
+        "unique_id": unique_id,
+        "email": email,
+    }
 
 
 @router.get("/analytics")

@@ -10,27 +10,47 @@ import LogoutModal from '../components/LogoutModal';
 export default function SuperAdminDashboard() {
     const { user, logout } = useAuth();
     const [showLogoutModal, setShowLogoutModal] = useState(false);
-    const [tab, setTab] = useState<'analytics' | 'hospitals' | 'audit'>(
+    const [tab, setTab] = useState<'analytics' | 'hospitals' | 'audit' | 'clinic'>(
         (localStorage.getItem('superAdminTab') as any) || 'analytics'
     );
     useEffect(() => { localStorage.setItem('superAdminTab', tab); }, [tab]);
     const [analytics, setAnalytics] = useState<PlatformAnalytics | null>(null);
     const [hospitals, setHospitals] = useState<Hospital[]>([]);
     const [logs, setLogs] = useState<Record<string, unknown>[]>([]);
+    const [createAdminFor, setCreateAdminFor] = useState<string | null>(null);
+    const [adminForm, setAdminForm] = useState({ name: '', email: '', phone: '', password: '' });
+    const [adminLoading, setAdminLoading] = useState(false);
+    const [clinicRequests, setClinicRequests] = useState<{ id: string; doctor_id: string; doctor_name: string; doctor_license: string; created_at: string }[]>([]);
 
     useEffect(() => { loadAll(); }, []);
 
     const loadAll = async () => {
         try {
-            const [anaRes, hosRes, logRes] = await Promise.all([
+            const [anaRes, hosRes, logRes, clinicRes] = await Promise.all([
                 api.get('/super/analytics').catch(() => ({ data: null })),
                 api.get('/super/hospitals').catch(() => ({ data: [] })),
                 api.get('/super/audit-logs').catch(() => ({ data: [] })),
+                api.get('/super/clinic-requests').catch(() => ({ data: [] })),
             ]);
             setAnalytics(anaRes.data);
             setHospitals(hosRes.data);
             setLogs(logRes.data);
+            setClinicRequests(clinicRes.data);
         } catch { /* silent */ }
+    };
+
+    const approveClinic = async (id: string) => {
+        try {
+            await api.post(`/super/clinic-requests/${id}/approve`);
+            loadAll();
+        } catch { alert('Failed'); }
+    };
+
+    const rejectClinic = async (id: string) => {
+        try {
+            await api.post(`/super/clinic-requests/${id}/reject`);
+            loadAll();
+        } catch { alert('Failed'); }
     };
 
     const approveHospital = async (id: string) => {
@@ -38,6 +58,24 @@ export default function SuperAdminDashboard() {
             await api.post(`/super/hospitals/${id}/approve`);
             loadAll();
         } catch { alert('Failed'); }
+    };
+
+    const createAdmin = async (hospitalId: string) => {
+        if (!adminForm.name || !adminForm.email || !adminForm.phone || !adminForm.password) {
+            alert('All fields are required'); return;
+        }
+        setAdminLoading(true);
+        try {
+            const res = await api.post(`/super/hospitals/${hospitalId}/create-admin`, adminForm);
+            alert(`✅ Admin created!\nEmail: ${res.data.email}\nAdmin ID: ${res.data.unique_id}`);
+            setCreateAdminFor(null);
+            setAdminForm({ name: '', email: '', phone: '', password: '' });
+        } catch (err: unknown) {
+            const error = err as { response?: { data?: { detail?: string } } };
+            alert(error.response?.data?.detail || 'Failed to create admin');
+        } finally {
+            setAdminLoading(false);
+        }
     };
 
     return (
@@ -90,10 +128,10 @@ export default function SuperAdminDashboard() {
                 )}
 
                 <div className="flex gap-1 bg-white rounded-xl p-1 border border-teal-100 mb-6 w-fit">
-                    {(['analytics', 'hospitals', 'audit'] as const).map((t) => (
+                    {(['analytics', 'hospitals', 'clinic', 'audit'] as const).map((t) => (
                         <button key={t} onClick={() => setTab(t)}
                             className={`px-5 py-2 rounded-lg text-sm font-medium capitalize transition-all ${tab === t ? 'bg-teal-500 text-white shadow-md' : 'text-gray-600 hover:bg-teal-50'}`}>
-                            {t}
+                            {t === 'clinic' ? `Clinic Requests${clinicRequests.length ? ` (${clinicRequests.length})` : ''}` : t}
                         </button>
                     ))}
                 </div>
@@ -132,22 +170,53 @@ export default function SuperAdminDashboard() {
                 {tab === 'hospitals' && (
                     <div className="space-y-3">
                         {hospitals.map((h) => (
-                            <div key={h.id} className="bg-white rounded-xl border border-teal-100 p-5 flex items-center justify-between">
-                                <div>
+                            <div key={h.id} className="bg-white rounded-xl border border-teal-100 p-5">
+                                <div className="flex items-center justify-between">
+                                    <div>
+                                        <div className="flex items-center gap-2">
+                                            <Building2 className="w-5 h-5 text-gray-400" />
+                                            <span className="font-semibold text-gray-900">{h.name}</span>
+                                            {h.is_approved ? (
+                                                <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full flex items-center gap-1"><Check className="w-3 h-3" /> Approved</span>
+                                            ) : (
+                                                <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">Pending</span>
+                                            )}
+                                        </div>
+                                        <p className="text-sm text-gray-500 mt-1">Reg: {h.registration_number} · {h.address?.city || 'N/A'}</p>
+                                    </div>
                                     <div className="flex items-center gap-2">
-                                        <Building2 className="w-5 h-5 text-gray-400" />
-                                        <span className="font-semibold text-gray-900">{h.name}</span>
-                                        {h.is_approved ? (
-                                            <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full flex items-center gap-1"><Check className="w-3 h-3" /> Approved</span>
-                                        ) : (
-                                            <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">Pending</span>
+                                        {!h.is_approved && (
+                                            <button onClick={() => approveHospital(h.id)}
+                                                className="px-4 py-2 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600">Approve</button>
+                                        )}
+                                        {h.is_approved && (
+                                            <button onClick={() => setCreateAdminFor(createAdminFor === h.id ? null : h.id)}
+                                                className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors ${createAdminFor === h.id ? 'bg-gray-200 text-gray-700' : 'bg-blue-500 text-white hover:bg-blue-600'
+                                                    }`}>
+                                                {createAdminFor === h.id ? 'Cancel' : '+ Create Admin'}
+                                            </button>
                                         )}
                                     </div>
-                                    <p className="text-sm text-gray-500 mt-1">Reg: {h.registration_number} · {h.address?.city || 'N/A'}</p>
                                 </div>
-                                {!h.is_approved && (
-                                    <button onClick={() => approveHospital(h.id)}
-                                        className="px-4 py-2 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600">Approve</button>
+
+                                {createAdminFor === h.id && (
+                                    <div className="mt-4 pt-4 border-t border-gray-100 space-y-3">
+                                        <p className="text-sm font-medium text-gray-700">Create Hospital Admin for {h.name}</p>
+                                        <div className="grid grid-cols-2 gap-3">
+                                            <input value={adminForm.name} onChange={(e) => setAdminForm({ ...adminForm, name: e.target.value })}
+                                                placeholder="Admin Name" className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                            <input type="email" value={adminForm.email} onChange={(e) => setAdminForm({ ...adminForm, email: e.target.value })}
+                                                placeholder="Email" className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                            <input value={adminForm.phone} onChange={(e) => setAdminForm({ ...adminForm, phone: e.target.value })}
+                                                placeholder="Phone" className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                            <input type="password" value={adminForm.password} onChange={(e) => setAdminForm({ ...adminForm, password: e.target.value })}
+                                                placeholder="Password (min 6)" className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                        </div>
+                                        <button onClick={() => createAdmin(h.id)} disabled={adminLoading}
+                                            className="px-6 py-2 bg-gradient-to-r from-teal-500 to-emerald-600 text-white rounded-xl text-sm font-medium hover:shadow-lg disabled:opacity-50">
+                                            {adminLoading ? 'Creating...' : 'Create Admin'}
+                                        </button>
+                                    </div>
                                 )}
                             </div>
                         ))}
@@ -171,6 +240,26 @@ export default function SuperAdminDashboard() {
                             </div>
                         ))}
                         {logs.length === 0 && <p className="text-gray-400 text-center py-12">No audit logs yet</p>}
+                    </div>
+                )}
+
+                {tab === 'clinic' && (
+                    <div className="space-y-3">
+                        {clinicRequests.map((r) => (
+                            <div key={r.id} className="bg-white rounded-xl border border-teal-100 p-5 flex items-center justify-between">
+                                <div>
+                                    <p className="font-semibold text-gray-900">{r.doctor_name}</p>
+                                    <p className="text-sm text-gray-500">License: {r.doctor_license || '—'} · Requested: {new Date(r.created_at).toLocaleDateString()}</p>
+                                </div>
+                                <div className="flex gap-2">
+                                    <button onClick={() => approveClinic(r.id)}
+                                        className="px-4 py-2 bg-green-500 text-white rounded-xl text-sm font-medium hover:bg-green-600">Approve</button>
+                                    <button onClick={() => rejectClinic(r.id)}
+                                        className="px-4 py-2 bg-red-500 text-white rounded-xl text-sm font-medium hover:bg-red-600">Reject</button>
+                                </div>
+                            </div>
+                        ))}
+                        {clinicRequests.length === 0 && <p className="text-gray-400 text-center py-12">No pending clinic access requests</p>}
                     </div>
                 )}
             </div>

@@ -3,12 +3,13 @@ MedLedger Demo Data Seed Script
 ================================
 Run: python seed_demo.py
 
-Creates 10 patients, 4 doctors, 1 admin, 1 super admin with realistic medical records.
+Creates 10 patients (all with Aadhaar), 5 doctors (with varied hospital/clinic access across 2 hospitals), 1 hospital admin, and 1 super admin with realistic medical records.
 
 All passwords: demo1234
 """
 
 import asyncio
+import hashlib
 from datetime import datetime, timedelta
 from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
@@ -28,6 +29,11 @@ from app.services.health_id import (
 
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/medledger")
 
+def _hash_aadhaar(aadhaar: str) -> str:
+    return hashlib.sha256(aadhaar.encode()).hexdigest()
+
+def _mask_aadhaar(aadhaar: str) -> str:
+    return f"XXXX-XXXX-{aadhaar[-4:]}"
 
 async def main():
     print("🔌 Connecting to MongoDB...")
@@ -39,6 +45,8 @@ async def main():
     records = db.medical_records
     consent = db.consent_requests
     access_logs = db.access_logs
+    hospitals = db.hospitals
+    doctor_affiliations = db.doctor_affiliations
 
     # ── Clean ─────────────────────────────────────────────────────
     demo_emails = [
@@ -46,7 +54,7 @@ async def main():
         "patient4@demo.com", "patient5@demo.com", "patient6@demo.com",
         "patient7@demo.com", "patient8@demo.com", "patient9@demo.com",
         "patient10@demo.com",
-        "doctor@demo.com", "doctor2@demo.com", "doctor3@demo.com", "doctor4@demo.com",
+        "doctor@demo.com", "doctor2@demo.com", "doctor3@demo.com", "doctor4@demo.com", "doctor5@demo.com",
         "admin@demo.com", "superadmin@demo.com",
     ]
     print("🗑️  Cleaning existing demo data...")
@@ -57,20 +65,45 @@ async def main():
         await records.delete_many({"$or": [{"doctor_id": {"$in": existing_ids}}, {"patient_id": {"$in": patient_ids}}]})
         await consent.delete_many({"$or": [{"requester_id": {"$in": existing_ids}}, {"patient_id": {"$in": patient_ids}}]})
         await access_logs.delete_many({"accessor_id": {"$in": existing_ids}})
+        await doctor_affiliations.delete_many({"doctor_id": {"$in": existing_ids}})
         await patients.delete_many({"user_id": {"$in": existing_ids}})
         await users.delete_many({"email": {"$in": demo_emails}})
+    
+    await hospitals.delete_many({"registration_number": {"$regex": "^DEMO-HOSP"}})
     print("✅ Cleaned\n")
 
     pw = hash_password("demo1234")
     now = datetime.utcnow()
 
+    # ── Hospitals ──────────────────────────────────────────────────
+    print("🏥 Creating 2 hospitals...")
+    hospital_data = [
+        {"name": "City Heart Hospital", "reg": "DEMO-HOSP-001", "phone": "022-1234567", "hfr": "HFR-12345"},
+        {"name": "Wellness Multispecialty", "reg": "DEMO-HOSP-002", "phone": "020-7654321", "hfr": "HFR-67890"},
+    ]
+    hosp_ids = []
+    for h in hospital_data:
+        res = await hospitals.insert_one({
+            "name": h["name"], "registration_number": h["reg"], "hfr_id": h["hfr"],
+            "address": {"street": "Main Road", "city": "Metro", "state": "Maharashtra"},
+            "phone": h["phone"], "is_approved": True, "created_at": now - timedelta(days=200)
+        })
+        hosp_ids.append(str(res.inserted_id))
+        print(f"   ✅ {h['name']} ({h['reg']})")
+
     # ── Doctors ───────────────────────────────────────────────────
-    print("👨‍⚕️ Creating 4 doctors...")
+    print("\n👨‍⚕️ Creating 5 doctors with diverse access configurations...")
     doctor_data = [
-        {"name": "Arjun Mehta",    "email": "doctor@demo.com",  "phone": "9876543210", "spec": "Cardiology",        "lic": "MH-2024-00451", "days": 120},
-        {"name": "Priya Sharma",   "email": "doctor2@demo.com", "phone": "9876543211", "spec": "General Medicine",   "lic": "MH-2024-00789", "days": 100},
-        {"name": "Rohan Gupta",    "email": "doctor3@demo.com", "phone": "9876543212", "spec": "Orthopedics",        "lic": "DL-2023-01234", "days": 90},
-        {"name": "Ananya Iyer",    "email": "doctor4@demo.com", "phone": "9876543213", "spec": "Dermatology",        "lic": "KA-2024-00567", "days": 60},
+        # 1. No Clinic, No Hospital
+        {"name": "Arjun Mehta",    "email": "doctor@demo.com",  "phone": "9876543210", "spec": "Cardiology",        "lic": "MH-2024-00451", "state": "Maharashtra", "days": 120, "config": "No Access (New)"},
+        # 2. Only Clinic
+        {"name": "Priya Sharma",   "email": "doctor2@demo.com", "phone": "9876543211", "spec": "General Medicine",   "lic": "MH-2024-00789", "state": "Maharashtra", "days": 100, "config": "Clinic Only"},
+        # 3. Clinic + Multiple Hospitals (Hosp 1 and Hosp 2)
+        {"name": "Rohan Gupta",    "email": "doctor3@demo.com", "phone": "9876543212", "spec": "Orthopedics",        "lic": "DL-2023-01234", "state": "Delhi",       "days": 90, "config": "Clinic + 2 Hospitals"},
+        # 4. Multiple Hospitals Only (Hosp 1 and Hosp 2)
+        {"name": "Ananya Iyer",    "email": "doctor4@demo.com", "phone": "9876543213", "spec": "Dermatology",        "lic": "KA-2024-00567", "state": "Karnataka",   "days": 60, "config": "2 Hospitals Only"},
+        # 5. Pending Everything
+        {"name": "Kabir Singh",    "email": "doctor5@demo.com", "phone": "9876543214", "spec": "Neurology",          "lic": "UP-2023-08888", "state": "Uttar Pradesh","days": 10, "config": "Pending Requests"},
     ]
     doc_ids = []
     doc_uids = []
@@ -79,26 +112,47 @@ async def main():
         res = await users.insert_one({
             "name": d["name"], "email": d["email"], "phone": d["phone"],
             "password_hash": pw, "role": "DOCTOR", "unique_id": uid,
-            "specialization": d["spec"], "license_number": d["lic"],
+            "specialization": d["spec"], "license_number": d["lic"], "state": d["state"],
             "hospital_id": None, "created_at": now - timedelta(days=d["days"]),
+            "license_verified": True, "phone_verified": True
         })
         doc_ids.append(str(res.inserted_id))
         doc_uids.append(uid)
-        print(f"   ✅ {d['name']} ({d['email']}) — {uid}")
+        print(f"   ✅ {d['name']} ({d['email']}) — {uid} ({d['config']})")
+
+    # ── Affiliations ──────────────────────────────────────────────
+    print("\n🔗 Linking doctor affiliations...")
+    # Doc1: Clinic Only
+    await doctor_affiliations.insert_one({"doctor_id": doc_ids[1], "doctor_name": doctor_data[1]["name"], "doctor_license": doctor_data[1]["lic"], "hospital_id": None, "hospital_name": "Independent Clinic", "type": "CLINIC", "status": "APPROVED", "created_at": now - timedelta(days=90)})
+    
+    # Doc2: Clinic + Hosp0 + Hosp1
+    await doctor_affiliations.insert_one({"doctor_id": doc_ids[2], "doctor_name": doctor_data[2]["name"], "doctor_license": doctor_data[2]["lic"], "hospital_id": None, "hospital_name": "Independent Clinic", "type": "CLINIC", "status": "APPROVED", "created_at": now - timedelta(days=80)})
+    await doctor_affiliations.insert_one({"doctor_id": doc_ids[2], "doctor_name": doctor_data[2]["name"], "doctor_license": doctor_data[2]["lic"], "hospital_id": hosp_ids[0], "hospital_name": hospital_data[0]["name"], "type": "HOSPITAL", "status": "APPROVED", "created_at": now - timedelta(days=75)})
+    await doctor_affiliations.insert_one({"doctor_id": doc_ids[2], "doctor_name": doctor_data[2]["name"], "doctor_license": doctor_data[2]["lic"], "hospital_id": hosp_ids[1], "hospital_name": hospital_data[1]["name"], "type": "HOSPITAL", "status": "APPROVED", "created_at": now - timedelta(days=70)})
+
+    # Doc3: Hosp0 + Hosp1
+    await doctor_affiliations.insert_one({"doctor_id": doc_ids[3], "doctor_name": doctor_data[3]["name"], "doctor_license": doctor_data[3]["lic"], "hospital_id": hosp_ids[0], "hospital_name": hospital_data[0]["name"], "type": "HOSPITAL", "status": "APPROVED", "created_at": now - timedelta(days=50)})
+    await doctor_affiliations.insert_one({"doctor_id": doc_ids[3], "doctor_name": doctor_data[3]["name"], "doctor_license": doctor_data[3]["lic"], "hospital_id": hosp_ids[1], "hospital_name": hospital_data[1]["name"], "type": "HOSPITAL", "status": "APPROVED", "created_at": now - timedelta(days=45)})
+
+    # Doc4: Pending Clinic + Pending Hosp0
+    await doctor_affiliations.insert_one({"doctor_id": doc_ids[4], "doctor_name": doctor_data[4]["name"], "doctor_license": doctor_data[4]["lic"], "hospital_id": None, "hospital_name": "Independent Clinic", "type": "CLINIC", "status": "PENDING", "created_at": now - timedelta(days=5)})
+    await doctor_affiliations.insert_one({"doctor_id": doc_ids[4], "doctor_name": doctor_data[4]["name"], "doctor_license": doctor_data[4]["lic"], "hospital_id": hosp_ids[0], "hospital_name": hospital_data[0]["name"], "type": "HOSPITAL", "status": "PENDING", "created_at": now - timedelta(days=2)})
+
+    print("   ✅ Created comprehensive affiliation mappings")
 
     # ── Patients ──────────────────────────────────────────────────
-    print("\n👤 Creating 10 patients...")
+    print("\n👤 Creating 10 patients (all with Aadhaar verified)...")
     patient_data = [
-        {"name": "Rahul Desai",       "email": "patient@demo.com",   "phone": "9123456780", "dob": "1994-06-15", "gender": "Male",   "bg": "B+",  "allergies": ["Penicillin", "Dust"],  "city": "Pune",      "state": "Maharashtra", "days": 110},
-        {"name": "Sneha Patil",       "email": "patient2@demo.com",  "phone": "9123456781", "dob": "1998-11-22", "gender": "Female", "bg": "O+",  "allergies": [],                      "city": "Mumbai",    "state": "Maharashtra", "days": 95},
-        {"name": "Amit Verma",        "email": "patient3@demo.com",  "phone": "9123456782", "dob": "1985-03-10", "gender": "Male",   "bg": "A+",  "allergies": ["Sulfa drugs"],         "city": "Delhi",     "state": "Delhi",       "days": 80},
-        {"name": "Kavita Reddy",      "email": "patient4@demo.com",  "phone": "9123456783", "dob": "1990-08-05", "gender": "Female", "bg": "AB+", "allergies": [],                      "city": "Hyderabad", "state": "Telangana",   "days": 75},
-        {"name": "Vikash Kumar",      "email": "patient5@demo.com",  "phone": "9123456784", "dob": "2001-01-30", "gender": "Male",   "bg": "O-",  "allergies": ["Aspirin"],             "city": "Patna",     "state": "Bihar",       "days": 65},
-        {"name": "Nisha Jain",        "email": "patient6@demo.com",  "phone": "9123456785", "dob": "1996-12-18", "gender": "Female", "bg": "B-",  "allergies": [],                      "city": "Jaipur",    "state": "Rajasthan",   "days": 55},
-        {"name": "Sanjay Pillai",     "email": "patient7@demo.com",  "phone": "9123456786", "dob": "1978-07-25", "gender": "Male",   "bg": "A-",  "allergies": ["Ibuprofen", "Latex"],  "city": "Kochi",     "state": "Kerala",      "days": 45},
-        {"name": "Meera Bose",        "email": "patient8@demo.com",  "phone": "9123456787", "dob": "2003-04-12", "gender": "Female", "bg": "AB-", "allergies": [],                      "city": "Kolkata",   "state": "West Bengal", "days": 35},
-        {"name": "Deepak Chauhan",    "email": "patient9@demo.com",  "phone": "9123456788", "dob": "1988-09-08", "gender": "Male",   "bg": "O+",  "allergies": ["Shellfish"],           "city": "Lucknow",   "state": "Uttar Pradesh","days": 20},
-        {"name": "Pooja Nair",        "email": "patient10@demo.com", "phone": "9123456789", "dob": "1992-02-14", "gender": "Female", "bg": "B+",  "allergies": [],                      "city": "Bangalore", "state": "Karnataka",   "days": 10},
+        {"name": "Rahul Desai",       "email": "patient@demo.com",   "phone": "9123456780", "aadhaar": "987654321010", "dob": "1994-06-15", "gender": "Male",   "bg": "B+",  "allergies": ["Penicillin", "Dust"],  "city": "Pune",      "state": "Maharashtra", "days": 110},
+        {"name": "Sneha Patil",       "email": "patient2@demo.com",  "phone": "9123456781", "aadhaar": "987654321011", "dob": "1998-11-22", "gender": "Female", "bg": "O+",  "allergies": [],                      "city": "Mumbai",    "state": "Maharashtra", "days": 95},
+        {"name": "Amit Verma",        "email": "patient3@demo.com",  "phone": "9123456782", "aadhaar": "987654321012", "dob": "1985-03-10", "gender": "Male",   "bg": "A+",  "allergies": ["Sulfa drugs"],         "city": "Delhi",     "state": "Delhi",       "days": 80},
+        {"name": "Kavita Reddy",      "email": "patient4@demo.com",  "phone": "9123456783", "aadhaar": "987654321013", "dob": "1990-08-05", "gender": "Female", "bg": "AB+", "allergies": [],                      "city": "Hyderabad", "state": "Telangana",   "days": 75},
+        {"name": "Vikash Kumar",      "email": "patient5@demo.com",  "phone": "9123456784", "aadhaar": "987654321014", "dob": "2001-01-30", "gender": "Male",   "bg": "O-",  "allergies": ["Aspirin"],             "city": "Patna",     "state": "Bihar",       "days": 65},
+        {"name": "Nisha Jain",        "email": "patient6@demo.com",  "phone": "9123456785", "aadhaar": "987654321015", "dob": "1996-12-18", "gender": "Female", "bg": "B-",  "allergies": [],                      "city": "Jaipur",    "state": "Rajasthan",   "days": 55},
+        {"name": "Sanjay Pillai",     "email": "patient7@demo.com",  "phone": "9123456786", "aadhaar": "987654321016", "dob": "1978-07-25", "gender": "Male",   "bg": "A-",  "allergies": ["Ibuprofen", "Latex"],  "city": "Kochi",     "state": "Kerala",      "days": 45},
+        {"name": "Meera Bose",        "email": "patient8@demo.com",  "phone": "9123456787", "aadhaar": "987654321017", "dob": "2003-04-12", "gender": "Female", "bg": "AB-", "allergies": [],                      "city": "Kolkata",   "state": "West Bengal", "days": 35},
+        {"name": "Deepak Chauhan",    "email": "patient9@demo.com",  "phone": "9123456788", "aadhaar": "987654321018", "dob": "1988-09-08", "gender": "Male",   "bg": "O+",  "allergies": ["Shellfish"],           "city": "Lucknow",   "state": "Uttar Pradesh","days": 20},
+        {"name": "Pooja Nair",        "email": "patient10@demo.com", "phone": "9123456789", "aadhaar": "987654321019", "dob": "1992-02-14", "gender": "Female", "bg": "B+",  "allergies": [],                      "city": "Bangalore", "state": "Karnataka",   "days": 10},
     ]
     pat_user_ids = []
     pat_profile_ids = []
@@ -110,20 +164,23 @@ async def main():
             "password_hash": pw, "role": "PATIENT", "unique_id": hid,
             "specialization": None, "license_number": None,
             "hospital_id": None, "created_at": now - timedelta(days=p["days"]),
+            "aadhaar_verified": True, "phone_verified": True
         })
         uid = str(u.inserted_id)
         pat_user_ids.append(uid)
         pat_health_ids.append(hid)
         prof = await patients.insert_one({
-            "user_id": uid, "registered_by": doc_ids[0], "health_id": hid,
+            "user_id": uid, "registered_by": doc_ids[1], "health_id": hid,
             "name": p["name"], "phone": p["phone"], "dob": p["dob"],
             "gender": p["gender"], "blood_group": p["bg"],
+            "aadhaar_hash": _hash_aadhaar(p["aadhaar"]),
+            "aadhaar_masked": _mask_aadhaar(p["aadhaar"]),
             "allergies": p["allergies"], "emergency_contact": "9999999999",
             "address": {"city": p["city"], "state": p["state"]},
             "created_at": now - timedelta(days=p["days"]),
         })
         pat_profile_ids.append(str(prof.inserted_id))
-        print(f"   ✅ {p['name']} ({p['email']}) — {hid}")
+        print(f"   ✅ {p['name']} ({p['email']}) — {hid} | Aadhaar: {_mask_aadhaar(p['aadhaar'])}")
 
     # ── Admin & Super Admin ───────────────────────────────────────
     print("\n🛡️ Creating admin accounts...")
@@ -132,9 +189,9 @@ async def main():
         "name": "Suresh Joshi", "email": "admin@demo.com", "phone": "9988776655",
         "password_hash": pw, "role": "HOSPITAL_ADMIN", "unique_id": adm_uid,
         "specialization": None, "license_number": None,
-        "hospital_id": None, "created_at": now - timedelta(days=150),
+        "hospital_id": hosp_ids[0], "created_at": now - timedelta(days=150),
     })
-    print(f"   ✅ Hospital Admin: admin@demo.com — {adm_uid}")
+    print(f"   ✅ Hospital Admin: admin@demo.com — {adm_uid} (City Heart Hospital)")
 
     sup_uid = generate_super_id()
     await users.insert_one({
@@ -146,19 +203,17 @@ async def main():
     print(f"   ✅ Super Admin: superadmin@demo.com — {sup_uid}")
 
     # ── Consent Records ───────────────────────────────────────────
-    # Doctor assignments: each doctor handles a few patients
-    # Doc0 (Arjun/Cardio):   Pat 0,1,2,6    Doc1 (Priya/General):  Pat 1,3,4
-    # Doc2 (Rohan/Ortho):    Pat 4,5,7       Doc3 (Ananya/Derm):    Pat 5,8,9
     print("\n🔐 Creating consent records...")
     consent_map = [
-        (0, 0, "APPROVED", "Cardiac monitoring and treatment", 15),  # Expires in 15 mins (Active)
-        (0, 1, "APPROVED", "Hypertension follow-up", -5),            # Expired 5 mins ago (History)
-        (0, 2, "APPROVED", "Chest pain investigation", 10),          # Expires in 10 mins (Active)
-        (0, 6, "APPROVED", "Post-cardiac stent care", -10),          # Expired 10 mins ago (History)
-        (0, 9, "PENDING",  "Cardiac screening referral", 0),
-        (1, 1, "APPROVED", "General health checkup", 12),
-        (1, 3, "APPROVED", "Thyroid management", -2),
-        (1, 4, "APPROVED", "Fever and weakness evaluation", 8),
+        # Since Doc0 has no access, won't map patients to them yet, let's use Doc1 onwards
+        (1, 0, "APPROVED", "Cardiac monitoring and treatment", 15),  # Expires in 15 mins (Active)
+        (1, 1, "APPROVED", "Hypertension follow-up", -5),            # Expired 5 mins ago (History)
+        (1, 2, "APPROVED", "Chest pain investigation", 10),          # Expires in 10 mins (Active)
+        (1, 6, "APPROVED", "Post-cardiac stent care", -10),          # Expired 10 mins ago (History)
+        (1, 9, "PENDING",  "Cardiac screening referral", 0),
+        (2, 1, "APPROVED", "General health checkup", 12),
+        (2, 3, "APPROVED", "Thyroid management", -2),
+        (2, 4, "APPROVED", "Fever and weakness evaluation", 8),
         (2, 4, "APPROVED", "Knee injury treatment", 15),
         (2, 5, "APPROVED", "Back pain management", -15),
         (2, 7, "APPROVED", "Sports injury rehab", 5),
@@ -167,6 +222,8 @@ async def main():
         (3, 9, "APPROVED", "Skin allergy assessment", 10),
     ]
     for di, pi, status, purpose, expire_offset_mins in consent_map:
+        hospital_reference = hosp_ids[0] if (di == 2 or di == 3) else None
+        
         await consent.insert_one({
             "patient_id": pat_profile_ids[pi],
             "requester_id": doc_ids[di],
@@ -177,78 +234,45 @@ async def main():
             "created_at": now - timedelta(days=50),
             "responded_at": now - timedelta(days=50) if status == "APPROVED" else None,
             "expires_at": now + timedelta(minutes=expire_offset_mins) if status == "APPROVED" else None,
+            "hospital_id": hospital_reference, 
         })
     print(f"   ✅ Created {len(consent_map)} consent records")
 
     # ── Medical Records ───────────────────────────────────────────
     print("\n📋 Creating medical records...")
-    hospitals = ["City Heart Hospital", "Wellness Clinic", "OrthoCare Center", "SkinFirst Dermatology"]
-
+    # Map explicit medical records to active doctors and their appropriate hospitals
     all_records = [
-        # ─── Doc0 (Arjun, Cardiology) ────────────────────────
-        # Pat0 - Rahul (cardiac patient)
-        {"pi": 0, "di": 0, "type": "DIAGNOSIS", "title": "Mild Hypertension", "desc": "BP consistently 145/95 mmHg. Family history positive. Starting treatment.", "days": 100, "meds": []},
-        {"pi": 0, "di": 0, "type": "PRESCRIPTION", "title": "Anti-Hypertensive Medication", "desc": "Starting low-dose medication.", "days": 100, "meds": [{"name": "Amlodipine", "dosage": "5mg once daily", "duration": "3 months"}, {"name": "Losartan", "dosage": "25mg daily", "duration": "3 months"}]},
-        {"pi": 0, "di": 0, "type": "LAB_REPORT", "title": "Lipid Profile", "desc": "Total cholesterol 225, LDL 148, HDL 45.", "days": 85, "meds": []},
-        {"pi": 0, "di": 0, "type": "VITALS", "title": "Follow-up Vitals", "desc": "BP improving at 135/88. Heart rate 74.", "days": 60, "meds": []},
-        {"pi": 0, "di": 0, "type": "LAB_REPORT", "title": "ECG Report", "desc": "Normal sinus rhythm. No ST changes.", "days": 30, "meds": []},
-        {"pi": 0, "di": 0, "type": "VACCINATION", "title": "Influenza Vaccine 2026", "desc": "Annual flu shot. No adverse reactions.", "days": 10, "meds": []},
-        # Pat1 - Sneha (hypertension follow-up via Arjun)
-        {"pi": 1, "di": 0, "type": "DIAGNOSIS", "title": "Borderline Hypertension", "desc": "BP at 138/90. Advising lifestyle changes first.", "days": 70, "meds": []},
-        # Pat2 - Amit (chest pain)
-        {"pi": 2, "di": 0, "type": "DIAGNOSIS", "title": "Non-Cardiac Chest Pain", "desc": "Treadmill test negative. Likely musculoskeletal origin.", "days": 65, "meds": []},
-        {"pi": 2, "di": 0, "type": "LAB_REPORT", "title": "Cardiac Enzyme Panel", "desc": "Troponin normal. CK-MB normal. No MI evidence.", "days": 65, "meds": []},
-        {"pi": 2, "di": 0, "type": "PRESCRIPTION", "title": "Pain Management", "desc": "For musculoskeletal chest pain.", "days": 65, "meds": [{"name": "Paracetamol", "dosage": "500mg as needed", "duration": "1 week"}]},
-        # Pat6 - Sanjay (post-stent)
-        {"pi": 6, "di": 0, "type": "DIAGNOSIS", "title": "Post-Angioplasty Follow-up", "desc": "Stent placed 6 months ago. Patient stable. Continuing dual antiplatelet therapy.", "days": 40, "meds": []},
-        {"pi": 6, "di": 0, "type": "PRESCRIPTION", "title": "Post-Stent Medications", "desc": "Continuing critical medications.", "days": 40, "meds": [{"name": "Aspirin", "dosage": "75mg daily", "duration": "Lifelong"}, {"name": "Clopidogrel", "dosage": "75mg daily", "duration": "12 months"}, {"name": "Atorvastatin", "dosage": "40mg nightly", "duration": "Lifelong"}]},
-        {"pi": 6, "di": 0, "type": "LAB_REPORT", "title": "Post-Stent Lipid Panel", "desc": "LDL reduced to 78. Good response to statin.", "days": 20, "meds": []},
-
-        # ─── Doc1 (Priya, General Medicine) ───────────────────
-        # Pat1 - Sneha (general checkup)
-        {"pi": 1, "di": 1, "type": "DIAGNOSIS", "title": "Seasonal Allergic Rhinitis", "desc": "Sneezing, nasal congestion. Worsens in monsoon.", "days": 80, "meds": []},
-        {"pi": 1, "di": 1, "type": "PRESCRIPTION", "title": "Allergy Management", "desc": "Antihistamine and nasal spray.", "days": 80, "meds": [{"name": "Cetirizine", "dosage": "10mg daily", "duration": "2 weeks"}, {"name": "Fluticasone Spray", "dosage": "2 sprays/nostril", "duration": "1 month"}]},
-        {"pi": 1, "di": 1, "type": "LAB_REPORT", "title": "CBC Report", "desc": "Slight eosinophil elevation at 6%. Consistent with allergy.", "days": 75, "meds": []},
-        # Pat3 - Kavita (thyroid)
-        {"pi": 3, "di": 1, "type": "DIAGNOSIS", "title": "Hypothyroidism", "desc": "TSH elevated at 8.5. Free T4 low-normal. Starting replacement.", "days": 60, "meds": []},
-        {"pi": 3, "di": 1, "type": "PRESCRIPTION", "title": "Thyroid Hormone Replacement", "desc": "Levothyroxine to normalize TSH.", "days": 60, "meds": [{"name": "Levothyroxine", "dosage": "50mcg morning empty stomach", "duration": "6 months"}]},
-        {"pi": 3, "di": 1, "type": "LAB_REPORT", "title": "Thyroid Panel Recheck", "desc": "TSH improved to 4.2. Continue current dose.", "days": 25, "meds": []},
-        # Pat4 - Vikash (fever)
-        {"pi": 4, "di": 1, "type": "DIAGNOSIS", "title": "Viral Fever with Myalgia", "desc": "High-grade fever 102°F for 3 days. Body aches. Dengue NS1 negative.", "days": 45, "meds": []},
-        {"pi": 4, "di": 1, "type": "PRESCRIPTION", "title": "Symptomatic Treatment", "desc": "Hydration and fever management.", "days": 45, "meds": [{"name": "Paracetamol", "dosage": "650mg every 6 hours", "duration": "5 days"}, {"name": "ORS Sachets", "dosage": "1 sachet in 1L water", "duration": "5 days"}]},
-
-        # ─── Doc2 (Rohan, Orthopedics) ────────────────────────
-        # Pat4 - Vikash (knee injury)
-        {"pi": 4, "di": 2, "type": "DIAGNOSIS", "title": "ACL Partial Tear - Right Knee", "desc": "MRI confirms partial ACL tear. No meniscal involvement. Conservative management.", "days": 50, "meds": []},
-        {"pi": 4, "di": 2, "type": "PRESCRIPTION", "title": "Knee Rehab Protocol", "desc": "Pain management and physiotherapy.", "days": 50, "meds": [{"name": "Diclofenac Gel", "dosage": "Apply 3x daily", "duration": "2 weeks"}, {"name": "Calcium + D3", "dosage": "1 tablet daily", "duration": "3 months"}]},
-        {"pi": 4, "di": 2, "type": "VITALS", "title": "Knee Rehab Progress", "desc": "ROM improved to 120°. Swelling reduced. Continue physio.", "days": 20, "meds": []},
-        # Pat5 - Nisha (back pain)
-        {"pi": 5, "di": 2, "type": "DIAGNOSIS", "title": "Lumbar Disc Bulge L4-L5", "desc": "MRI shows disc bulge without nerve compression. Physio recommended.", "days": 40, "meds": []},
-        {"pi": 5, "di": 2, "type": "PRESCRIPTION", "title": "Back Pain Management", "desc": "Muscle relaxants and physiotherapy.", "days": 40, "meds": [{"name": "Thiocolchicoside", "dosage": "4mg twice daily", "duration": "10 days"}, {"name": "Pregabalin", "dosage": "75mg at bedtime", "duration": "2 weeks"}]},
-        # Pat7 - Meera (sports injury)
-        {"pi": 7, "di": 2, "type": "DIAGNOSIS", "title": "Ankle Sprain Grade II", "desc": "Lateral ankle ligament partial tear. RICE protocol advised.", "days": 30, "meds": []},
-        {"pi": 7, "di": 2, "type": "PRESCRIPTION", "title": "Ankle Sprain Treatment", "desc": "Anti-inflammatory and ankle support.", "days": 30, "meds": [{"name": "Ibuprofen", "dosage": "400mg thrice daily after food", "duration": "7 days"}]},
-        {"pi": 7, "di": 2, "type": "VITALS", "title": "Ankle Recovery Check", "desc": "Swelling 80% resolved. Weight-bearing improving. Can resume light activity.", "days": 10, "meds": []},
-
-        # ─── Doc3 (Ananya, Dermatology) ───────────────────────
-        # Pat5 - Nisha (acne)
-        {"pi": 5, "di": 3, "type": "DIAGNOSIS", "title": "Moderate Acne Vulgaris", "desc": "Comedonal and inflammatory lesions on face. No scarring yet.", "days": 35, "meds": []},
-        {"pi": 5, "di": 3, "type": "PRESCRIPTION", "title": "Acne Treatment Regimen", "desc": "Topical + oral combination therapy.", "days": 35, "meds": [{"name": "Adapalene 0.1% Gel", "dosage": "Apply at night", "duration": "3 months"}, {"name": "Doxycycline", "dosage": "100mg daily", "duration": "6 weeks"}, {"name": "Clindamycin Lotion", "dosage": "Apply morning", "duration": "3 months"}]},
-        # Pat8 - Deepak (eczema)
-        {"pi": 8, "di": 3, "type": "DIAGNOSIS", "title": "Atopic Dermatitis - Mild", "desc": "Dry, itchy patches on elbows and behind knees. Consistent with eczema.", "days": 15, "meds": []},
-        {"pi": 8, "di": 3, "type": "PRESCRIPTION", "title": "Eczema Management", "desc": "Moisturizer-based approach with mild steroid.", "days": 15, "meds": [{"name": "Mometasone Cream", "dosage": "Apply thin layer 2x daily", "duration": "2 weeks"}, {"name": "Cetaphil Moisturizer", "dosage": "Apply liberally after bathing", "duration": "Ongoing"}]},
-        # Pat9 - Pooja (skin allergy)
-        {"pi": 9, "di": 3, "type": "DIAGNOSIS", "title": "Contact Dermatitis", "desc": "Red, itchy rash on wrists — likely nickel allergy from jewelry.", "days": 8, "meds": []},
-        {"pi": 9, "di": 3, "type": "PRESCRIPTION", "title": "Contact Dermatitis Treatment", "desc": "Avoid nickel exposure. Topical treatment.", "days": 8, "meds": [{"name": "Hydrocortisone Cream 1%", "dosage": "Apply 2x daily", "duration": "1 week"}, {"name": "Fexofenadine", "dosage": "120mg daily", "duration": "10 days"}]},
+        # ─── Doc1 (Clinic Only) ────────────────────────
+        {"pi": 0, "di": 1, "type": "DIAGNOSIS", "title": "Mild Hypertension", "desc": "BP consistently 145/95 mmHg. Family history positive. Starting treatment.", "days": 100, "meds": [], "h_id": None},
+        {"pi": 0, "di": 1, "type": "PRESCRIPTION", "title": "Anti-Hypertensive Medication", "desc": "Starting low-dose medication.", "days": 100, "meds": [{"name": "Amlodipine", "dosage": "5mg once daily", "duration": "3 months"}, {"name": "Losartan", "dosage": "25mg daily", "duration": "3 months"}], "h_id": None},
+        {"pi": 0, "di": 1, "type": "LAB_REPORT", "title": "Lipid Profile", "desc": "Total cholesterol 225, LDL 148, HDL 45.", "days": 85, "meds": [], "h_id": None},
+        {"pi": 0, "di": 1, "type": "VITALS", "title": "Follow-up Vitals", "desc": "BP improving at 135/88. Heart rate 74.", "days": 60, "meds": [], "h_id": None},
+        {"pi": 0, "di": 1, "type": "LAB_REPORT", "title": "ECG Report", "desc": "Normal sinus rhythm. No ST changes.", "days": 30, "meds": [], "h_id": None},
+        
+        # ─── Doc2 (Clinic + Multiple Hospitals) ───────────────────
+        {"pi": 1, "di": 2, "type": "DIAGNOSIS", "title": "Seasonal Allergic Rhinitis", "desc": "Sneezing, nasal congestion. Worsens in monsoon.", "days": 80, "meds": [], "h_id": hosp_ids[0]},
+        {"pi": 1, "di": 2, "type": "PRESCRIPTION", "title": "Allergy Management", "desc": "Antihistamine and nasal spray.", "days": 80, "meds": [{"name": "Cetirizine", "dosage": "10mg daily", "duration": "2 weeks"}, {"name": "Fluticasone Spray", "dosage": "2 sprays/nostril", "duration": "1 month"}], "h_id": hosp_ids[0]},
+        {"pi": 3, "di": 2, "type": "DIAGNOSIS", "title": "Hypothyroidism", "desc": "TSH elevated at 8.5. Free T4 low-normal. Starting replacement.", "days": 60, "meds": [], "h_id": hosp_ids[1]},
+        {"pi": 3, "di": 2, "type": "PRESCRIPTION", "title": "Thyroid Hormone Replacement", "desc": "Levothyroxine to normalize TSH.", "days": 60, "meds": [{"name": "Levothyroxine", "dosage": "50mcg morning empty stomach", "duration": "6 months"}], "h_id": hosp_ids[1]},
+        
+        # ─── Doc3 (Multiple Hospitals Only) ────────────────────────
+        {"pi": 4, "di": 3, "type": "DIAGNOSIS", "title": "ACL Partial Tear - Right Knee", "desc": "MRI confirms partial ACL tear. No meniscal involvement. Conservative management.", "days": 50, "meds": [], "h_id": hosp_ids[1]},
+        {"pi": 4, "di": 3, "type": "PRESCRIPTION", "title": "Knee Rehab Protocol", "desc": "Pain management and physiotherapy.", "days": 50, "meds": [{"name": "Diclofenac Gel", "dosage": "Apply 3x daily", "duration": "2 weeks"}, {"name": "Calcium + D3", "dosage": "1 tablet daily", "duration": "3 months"}], "h_id": hosp_ids[1]},
+        {"pi": 5, "di": 3, "type": "DIAGNOSIS", "title": "Lumbar Disc Bulge L4-L5", "desc": "MRI shows disc bulge without nerve compression. Physio recommended.", "days": 40, "meds": [], "h_id": hosp_ids[0]},
+        {"pi": 5, "di": 3, "type": "PRESCRIPTION", "title": "Back Pain Management", "desc": "Muscle relaxants and physiotherapy.", "days": 40, "meds": [{"name": "Thiocolchicoside", "dosage": "4mg twice daily", "duration": "10 days"}, {"name": "Pregabalin", "dosage": "75mg at bedtime", "duration": "2 weeks"}], "h_id": hosp_ids[0]},
     ]
 
     record_docs = []
     for r in all_records:
+        h_name = "Independent Clinic"
+        if r["h_id"] == hosp_ids[0]: h_name = hospital_data[0]["name"]
+        elif r["h_id"] == hosp_ids[1]: h_name = hospital_data[1]["name"]
+
         record_docs.append({
             "patient_id": pat_profile_ids[r["pi"]],
             "doctor_id": doc_ids[r["di"]],
             "doctor_name": doctor_data[r["di"]]["name"],
-            "hospital_name": hospitals[r["di"]],
+            "hospital_name": h_name,
             "type": r["type"],
             "title": r["title"],
             "description": r["desc"],
@@ -284,23 +308,23 @@ async def main():
     print(f"\n   👨‍⚕️ {len(doctor_data)} Doctors  |  👤 {len(patient_data)} Patients  |  📋 {len(record_docs)} Records")
     print(f"   🔐 {len(consent_map)} Consent records  |  📝 {len(log_entries)} Audit logs\n")
     print("Login credentials (all passwords: demo1234):")
-    print("┌──────────────────┬─────────────────────────────┬───────────────┐")
-    print("│ Role             │ Email                       │ Unique ID     │")
-    print("├──────────────────┼─────────────────────────────┼───────────────┤")
+    print("┌──────────────────┬─────────────────────────────┬──────────────────────────┐")
+    print("│ Role             │ Email                       │ Access Config            │")
+    print("├──────────────────┼─────────────────────────────┼──────────────────────────┤")
     for i, d in enumerate(doctor_data):
-        print(f"│ Doctor {i+1}         │ {d['email']:<27} │ {doc_uids[i]:<13} │")
-    for i, p in enumerate(patient_data):
-        print(f"│ Patient {i+1:<2}       │ {p['email']:<27} │ {pat_health_ids[i]:<13} │")
-    print(f"│ Hospital Admin   │ {'admin@demo.com':<27} │ {adm_uid:<13} │")
-    print(f"│ Super Admin      │ {'superadmin@demo.com':<27} │ {sup_uid:<13} │")
-    print("└──────────────────┴─────────────────────────────┴───────────────┘")
+        print(f"│ Doctor {i+1}         │ {d['email']:<27} │ {d['config']:<24} │")
+    print("├──────────────────┼─────────────────────────────┼──────────────────────────┤")
+    for i, p in enumerate(patient_data[:3]):
+        print(f"│ Patient {i+1:<2}       │ {p['email']:<27} │ {p['aadhaar']}             │")
+    print("│ ...              │ ...                         │ ...                      │")
+    print("├──────────────────┼─────────────────────────────┼──────────────────────────┤")
+    print(f"│ Hospital Admin   │ {'admin@demo.com':<27} │ Admin privileges         │")
+    print(f"│ Super Admin      │ {'superadmin@demo.com':<27} │ Platform privileges      │")
+    print("└──────────────────┴─────────────────────────────┴──────────────────────────┘")
     print()
-    print("Doctor → Patient assignments:")
-    print("  • Dr. Arjun  (Cardio):    Rahul, Sneha, Amit, Sanjay")
-    print("  • Dr. Priya  (General):   Sneha, Kavita, Vikash")
-    print("  • Dr. Rohan  (Ortho):     Vikash, Nisha, Meera")
-    print("  • Dr. Ananya (Derm):      Nisha, Deepak, Pooja")
-    print(f"\n  ⏳ 1 PENDING consent: Dr. Arjun → Pooja (OTP: 123456)")
+    print("Doctor Combinations:")
+    for i, d in enumerate(doctor_data):
+         print(f"  • Dr. {d['name'].split()[0]} ({d['email']}): {d['config']}")
     print()
 
     client.close()

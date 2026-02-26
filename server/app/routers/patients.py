@@ -12,6 +12,8 @@ from app.middleware.auth import get_current_user
 from app.middleware.rbac import require_role
 from app.services.health_id import generate_health_id
 from app.services.audit import log_access
+import hashlib
+import re as regex_mod
 
 router = APIRouter(prefix="/api/patients", tags=["Patients"])
 
@@ -21,29 +23,61 @@ async def register_patient(
     data: PatientCreate,
     current_user: dict = Depends(require_role(["DOCTOR"])),
 ):
-    """Doctor registers a new patient and generates their Health ID."""
+    """Doctor registers a new patient with Aadhaar verification and creates login credentials."""
+    from app.utils.hashing import hash_password
+
+    # Validate Aadhaar
+    if not regex_mod.match(r"^\d{12}$", data.aadhaar_number):
+        raise HTTPException(status_code=400, detail="Aadhaar number must be exactly 12 digits")
+
+    aadhaar_hash = hashlib.sha256(data.aadhaar_number.encode()).hexdigest()
+    aadhaar_masked = f"XXXX-XXXX-{data.aadhaar_number[-4:]}"
+
+    # Check if patient with same Aadhaar already exists
+    existing = await patients_collection.find_one({"aadhaar_hash": aadhaar_hash})
+    if existing:
+        raise HTTPException(status_code=400, detail="Patient with this Aadhaar already exists")
+
     # Generate unique health ID
     health_id = generate_health_id()
     while await patients_collection.find_one({"health_id": health_id}):
         health_id = generate_health_id()
 
-    # Check if patient with same phone already exists
-    existing = await patients_collection.find_one({"phone": data.phone})
-    if existing:
-        raise HTTPException(status_code=400, detail="Patient with this phone already exists")
+    # Create user account so patient can log in immediately
+    user_doc = {
+        "name": data.name,
+        "email": data.email or "",
+        "phone": data.phone or "",
+        "password_hash": hash_password(data.password),
+        "role": "PATIENT",
+        "unique_id": health_id,
+        "specialization": None,
+        "license_number": None,
+        "state": None,
+        "hospital_id": None,
+        "aadhaar_verified": True,
+        "license_verified": False,
+        "phone_verified": bool(data.phone),
+        "created_at": datetime.utcnow(),
+    }
+    user_result = await users_collection.insert_one(user_doc)
+    user_id = str(user_result.inserted_id)
 
+    # Create patient profile linked to user account
     patient_doc = {
-        "user_id": None,  # Will be linked if patient registers later
+        "user_id": user_id,
         "registered_by": current_user["id"],
         "health_id": health_id,
         "name": data.name,
-        "phone": data.phone,
-        "dob": data.dob.isoformat(),
+        "aadhaar_hash": aadhaar_hash,
+        "aadhaar_masked": aadhaar_masked,
+        "phone": data.phone or "",
+        "email": data.email or "",
+        "dob": data.dob.isoformat() if data.dob else "",
         "gender": data.gender,
         "blood_group": data.blood_group,
         "allergies": data.allergies,
         "emergency_contact": data.emergency_contact,
-        "address": data.address.model_dump(),
         "created_at": datetime.utcnow(),
     }
 
@@ -60,17 +94,18 @@ async def register_patient(
 
     return PatientResponse(
         id=str(result.inserted_id),
-        user_id=None,
+        user_id=user_id,
         registered_by=current_user["id"],
         health_id=health_id,
         name=data.name,
+        aadhaar_masked=aadhaar_masked,
         phone=data.phone,
+        email=data.email,
         dob=data.dob,
         gender=data.gender,
         blood_group=data.blood_group,
         allergies=data.allergies,
         emergency_contact=data.emergency_contact,
-        address=data.address,
         created_at=patient_doc["created_at"],
     )
 
@@ -88,13 +123,14 @@ async def get_my_profile(current_user: dict = Depends(require_role(["PATIENT"]))
         registered_by=patient["registered_by"],
         health_id=patient["health_id"],
         name=patient["name"],
-        phone=patient["phone"],
-        dob=patient["dob"],
+        aadhaar_masked=patient.get("aadhaar_masked", ""),
+        phone=patient.get("phone"),
+        email=patient.get("email"),
+        dob=patient.get("dob"),
         gender=patient["gender"],
         blood_group=patient["blood_group"],
         allergies=patient.get("allergies", []),
         emergency_contact=patient.get("emergency_contact", ""),
-        address=patient.get("address", {"city": "", "state": ""}),
         created_at=patient["created_at"],
     )
 

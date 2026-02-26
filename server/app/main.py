@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 from app.database import create_indexes
 from app.config import UPLOAD_DIR
-from app.routers import auth, patients, records, consent, ai, admin, super_admin
+from app.routers import auth, patients, records, consent, ai, admin, super_admin, verification, doctor
 
 
 @asynccontextmanager
@@ -45,6 +45,8 @@ app.include_router(consent.router)
 app.include_router(ai.router)
 app.include_router(admin.router)
 app.include_router(super_admin.router)
+app.include_router(verification.router)
+app.include_router(doctor.router)
 
 
 @app.get("/")
