@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
 import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users, FileText, CreditCard, Camera, Download, Building2, ShieldCheck, Clock } from 'lucide-react';
@@ -6,6 +6,8 @@ import { downloadIdCard } from '../utils/downloadIdCard';
 import { QRCodeSVG } from 'qrcode.react';
 import { Html5Qrcode } from 'html5-qrcode';
 import LogoutModal from '../components/LogoutModal';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 const drName = (n: string) => (n?.startsWith('Dr.') || n?.startsWith('Dr ') ? n : `Dr. ${n}`);
 
@@ -82,6 +84,14 @@ export default function DoctorDashboard() {
     const [aiInput, setAiInput] = useState('');
     const [aiLoading, setAiLoading] = useState(false);
     const [aiPatientId, setAiPatientId] = useState('');
+    const aiChatRef = useRef<HTMLDivElement>(null);
+
+    // Auto-scroll chat on new messages
+    useEffect(() => {
+        if (aiChatRef.current) {
+            aiChatRef.current.scrollTop = aiChatRef.current.scrollHeight;
+        }
+    }, [aiMessages, aiLoading]);
 
     const [loading, setLoading] = useState(false);
 
@@ -1164,24 +1174,30 @@ export default function DoctorDashboard() {
 
                         {/* AI Tab */}
                         {tab === 'ai' && (
-                            <div className="max-w-2xl">
-                                <div className="bg-white rounded-2xl border border-teal-100 p-6">
-                                    <div className="flex items-center gap-2 mb-4">
-                                        <Brain className="w-5 h-5 text-teal-500" />
-                                        <h3 className="font-semibold text-gray-900">AI Medical Assistant</h3>
-                                        <span className="text-xs bg-teal-100 text-teal-700 px-2 py-0.5 rounded-full">Privacy-Preserving</span>
+                            <div className="w-full">
+                                <div className="bg-white rounded-2xl border border-teal-100 p-6 shadow-sm">
+                                    {/* Header */}
+                                    <div className="flex items-center gap-3 mb-2">
+                                        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-400 to-emerald-500 flex items-center justify-center shadow-sm">
+                                            <Brain className="w-5 h-5 text-white" />
+                                        </div>
+                                        <div>
+                                            <h3 className="font-bold text-gray-900 text-lg">AI Medical Assistant</h3>
+                                            <p className="text-xs text-gray-400">Ask questions about your patient's medical profile</p>
+                                        </div>
+                                        <span className="ml-auto text-xs bg-teal-50 text-teal-700 px-3 py-1 rounded-full font-medium border border-teal-200">🔒 Privacy-Preserving</span>
                                     </div>
 
-                                    <p className="text-xs text-gray-400 mb-4">⚠️ Patient data is anonymized before being sent to AI. Names, IDs, and contact info are never shared.</p>
+                                    <p className="text-xs text-gray-400 mb-4 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">⚠️ Patient data is anonymized before being sent to AI. Names, IDs, and contact info are never shared.</p>
 
-                                    <select value={aiPatientId} onChange={(e) => { setAiPatientId(e.target.value); setAiMessages([]); }}
-                                        className={`${inputClass} mb-4`}>
-                                        <option value="">Select a patient</option>
-                                        {activePatients.map((p) => <option key={p.patient_id} value={p.patient_id}>{p.patient_name} ({p.patient_health_id})</option>)}
-                                    </select>
-
-                                    {aiPatientId && (
-                                        <div className="flex gap-2 mb-4">
+                                    {/* Patient selector + Quick actions row */}
+                                    <div className="flex flex-col sm:flex-row gap-3 mb-4">
+                                        <select value={aiPatientId} onChange={(e) => { setAiPatientId(e.target.value); setAiMessages([]); }}
+                                            className={`${inputClass} flex-1 !mb-0`}>
+                                            <option value="">Select a patient...</option>
+                                            {activePatients.map((p) => <option key={p.patient_id} value={p.patient_id}>{p.patient_name} ({p.patient_health_id})</option>)}
+                                        </select>
+                                        {aiPatientId && (
                                             <button onClick={async () => {
                                                 setAiLoading(true);
                                                 try {
@@ -1189,37 +1205,62 @@ export default function DoctorDashboard() {
                                                     setAiMessages([{ role: 'ai', content: res.data.summary }]);
                                                 } catch { setAiMessages([{ role: 'ai', content: 'Failed to get summary' }]); }
                                                 finally { setAiLoading(false); }
-                                            }} className="px-3 py-1.5 bg-teal-50 text-teal-700 rounded-lg text-xs font-medium hover:bg-teal-100">
+                                            }} className="px-4 py-2.5 bg-gradient-to-r from-teal-50 to-emerald-50 text-teal-700 rounded-xl text-sm font-medium hover:from-teal-100 hover:to-emerald-100 border border-teal-200 transition-all whitespace-nowrap">
                                                 📋 Quick Summary
                                             </button>
-                                        </div>
-                                    )}
+                                        )}
+                                    </div>
 
                                     {/* Chat Messages */}
-                                    <div className="bg-gray-50 rounded-xl p-4 mb-4 h-72 overflow-y-auto space-y-3">
-                                        {aiMessages.length === 0 && <p className="text-gray-400 text-sm text-center py-12">Select a patient and ask questions about their medical profile</p>}
+                                    <div ref={aiChatRef} className="bg-gray-50 rounded-xl p-5 mb-4 h-[500px] overflow-y-auto space-y-4 scroll-smooth">
+                                        {aiMessages.length === 0 && (
+                                            <div className="h-full flex flex-col items-center justify-center text-gray-400">
+                                                <Brain className="w-12 h-12 mb-3 opacity-20" />
+                                                <p className="text-sm font-medium">No conversation yet</p>
+                                                <p className="text-xs mt-1">Select a patient and ask questions about their medical profile</p>
+                                            </div>
+                                        )}
                                         {aiMessages.map((m, i) => (
                                             <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                                                <div className={`max-w-[80%] px-4 py-2.5 rounded-xl text-sm whitespace-pre-wrap ${m.role === 'user' ? 'bg-teal-500 text-white' : 'bg-white border border-gray-200 text-gray-700'}`}>
-                                                    {m.content}
+                                                {m.role !== 'user' && (
+                                                    <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-teal-400 to-emerald-500 flex items-center justify-center mr-2 mt-1 shrink-0">
+                                                        <Brain className="w-3.5 h-3.5 text-white" />
+                                                    </div>
+                                                )}
+                                                <div className={`max-w-[85%] rounded-2xl text-sm ${
+                                                    m.role === 'user'
+                                                        ? 'bg-teal-500 text-white px-4 py-2.5'
+                                                        : 'bg-white border border-gray-200 text-gray-700 px-5 py-4 shadow-sm'
+                                                }`}>
+                                                    {m.role === 'user' ? (
+                                                        <span className="whitespace-pre-wrap">{m.content}</span>
+                                                    ) : (
+                                                        <div className="ai-markdown-content">
+                                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             </div>
                                         ))}
                                         {aiLoading && (
-                                            <div className="flex items-center gap-2 text-gray-400 text-sm">
-                                                <Loader2 className="w-4 h-4 animate-spin" /> AI is thinking...
+                                            <div className="flex items-center gap-3 text-gray-400 text-sm py-2">
+                                                <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-teal-400 to-emerald-500 flex items-center justify-center shrink-0">
+                                                    <Loader2 className="w-3.5 h-3.5 text-white animate-spin" />
+                                                </div>
+                                                <span className="animate-pulse">AI is analyzing patient data...</span>
                                             </div>
                                         )}
                                     </div>
 
+                                    {/* Input area */}
                                     <div className="flex gap-2">
                                         <input value={aiInput} onChange={(e) => setAiInput(e.target.value)}
                                             onKeyDown={(e) => e.key === 'Enter' && sendAiMessage()}
-                                            placeholder="Ask about this patient's history..."
+                                            placeholder={aiPatientId ? "Ask about this patient's history, medications, conditions..." : 'Select a patient first...'}
                                             disabled={!aiPatientId}
-                                            className={`${inputClass} flex-1`} />
+                                            className={`${inputClass} flex-1 !mb-0`} />
                                         <button onClick={sendAiMessage} disabled={!aiPatientId || aiLoading}
-                                            className="px-4 py-2.5 bg-teal-500 text-white rounded-xl hover:bg-teal-600 disabled:opacity-50">
+                                            className="px-5 py-2.5 bg-gradient-to-r from-teal-500 to-emerald-600 text-white rounded-xl hover:shadow-lg hover:shadow-teal-200 transition-all disabled:opacity-50 disabled:shadow-none">
                                             <Send className="w-4 h-4" />
                                         </button>
                                     </div>
