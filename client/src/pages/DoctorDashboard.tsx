@@ -179,7 +179,23 @@ export default function DoctorDashboard() {
                 return newSet;
             });
             const error = err as { response?: { data?: { detail?: string } } };
-            alert(error.response?.data?.detail || 'Failed');
+            alert(error.response?.data?.detail || 'Failed to request');
+        }
+    };
+
+    const cancelConsent = async (patientId: string) => {
+        try {
+            await api.post(`/consent/cancel/${patientId}`);
+            setPendingRequests(prev => {
+                const newSet = new Set(prev);
+                newSet.delete(patientId);
+                return newSet;
+            });
+            loadActivePatients();
+            loadMyPatients();
+        } catch (err: unknown) {
+            const error = err as { response?: { data?: { detail?: string } } };
+            alert(error.response?.data?.detail || 'Failed to cancel');
         }
     };
 
@@ -535,9 +551,17 @@ export default function DoctorDashboard() {
                                                             ⏱ {getTimeRemaining(p.expires_at)}
                                                         </span>
                                                     ) : pendingRequests.has(p.patient_id) || (p as any).is_pending ? (
-                                                        <span className="text-xs px-3 py-1 bg-blue-100 text-blue-700 font-medium rounded-lg">
-                                                            Pending request...
-                                                        </span>
+                                                        <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                                            <span className="text-xs px-3 py-1 bg-blue-100 text-blue-700 font-medium rounded-lg">
+                                                                Pending request...
+                                                            </span>
+                                                            <button
+                                                                onClick={() => cancelConsent(p.patient_id)}
+                                                                className="text-xs px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 font-medium rounded-lg transition-colors cursor-pointer border border-red-100"
+                                                            >
+                                                                Cancel
+                                                            </button>
+                                                        </div>
                                                     ) : (
                                                         <div className="flex flex-col sm:flex-row items-center gap-2" onClick={(e) => e.stopPropagation()}>
                                                             <select
@@ -781,9 +805,17 @@ export default function DoctorDashboard() {
                                                     {cStatus === 'APPROVED' ? (
                                                         <span className="text-xs px-2.5 py-1 rounded-lg bg-green-100 text-green-700 font-medium">Access Active</span>
                                                     ) : cStatus === 'PENDING' || pendingRequests.has(patient.id as string) ? (
-                                                        <span className="text-xs px-3 py-1 bg-blue-100 text-blue-700 font-medium rounded-lg">
-                                                            Pending request...
-                                                        </span>
+                                                        <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                                            <span className="text-xs px-3 py-1 bg-blue-100 text-blue-700 font-medium rounded-lg">
+                                                                Pending request...
+                                                            </span>
+                                                            <button
+                                                                onClick={() => cancelConsent(patient.id as string)}
+                                                                className="text-xs px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 font-medium rounded-lg transition-colors cursor-pointer border border-red-100"
+                                                            >
+                                                                Cancel
+                                                            </button>
+                                                        </div>
                                                     ) : (
                                                         <div className="flex gap-2 w-full">
                                                             <input value={consentPurpose} onChange={(e) => setConsentPurpose(e.target.value)} placeholder="Purpose (e.g., Medical consultation)" className={`${inputClass} !mb-0 flex-1`} />

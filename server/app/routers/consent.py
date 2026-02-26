@@ -152,6 +152,24 @@ async def deny_consent(
     return {"message": "Consent denied."}
 
 
+@router.post("/cancel/{patient_id}")
+async def cancel_consent(
+    patient_id: str,
+    current_user: dict = Depends(require_role(["DOCTOR"])),
+):
+    """Doctor cancels a pending consent request."""
+    result = await consent_collection.delete_one({
+        "patient_id": patient_id,
+        "requester_id": current_user["id"],
+        "status": "PENDING"
+    })
+    
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Pending consent request not found")
+        
+    return {"message": "Consent request cancelled."}
+
+
 @router.post("/revoke/{consent_id}")
 async def revoke_consent(
     consent_id: str,
