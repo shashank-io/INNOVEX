@@ -450,10 +450,23 @@ export default function DoctorDashboard() {
                                                         <Camera className="w-8 h-8 text-gray-400 mb-2" />
                                                         <p className="text-sm text-gray-600 mb-1">Upload reports, X-rays, or prescriptions</p>
                                                         <p className="text-xs text-gray-400 mb-4">PNG, JPG, PDF up to 10MB</p>
-                                                        <input type="file" id="record-file" className="hidden" accept="image/*,.pdf" />
-                                                        <label htmlFor="record-file" className="px-4 py-2 bg-white border border-gray-300 rounded-full text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50">
-                                                            Select File
-                                                        </label>
+                                                        {recordFile ? (
+                                                            <div className="flex flex-col items-center gap-2">
+                                                                <span className="text-sm font-medium text-teal-800 bg-teal-50 px-3 py-1 rounded-md">{recordFile.name}</span>
+                                                                <button type="button" onClick={(e) => { e.preventDefault(); setRecordFile(null); }} className="text-red-500 hover:text-red-700 text-sm font-semibold">Remove File</button>
+                                                            </div>
+                                                        ) : (
+                                                            <div className="flex gap-3 mt-2">
+                                                                <input type="file" id="record-active-file" className="hidden" accept="image/*,.pdf" onChange={(e) => { if (e.target.files?.[0]) setRecordFile(e.target.files[0]); }} />
+                                                                <label htmlFor="record-active-file" className="px-4 py-2 bg-white border border-gray-300 rounded-xl text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50">
+                                                                    Upload File
+                                                                </label>
+                                                                <input type="file" id="record-active-photo" className="hidden" accept="image/*" capture="environment" onChange={(e) => { if (e.target.files?.[0]) setRecordFile(e.target.files[0]); }} />
+                                                                <label htmlFor="record-active-photo" className="px-4 py-2 bg-teal-50 border border-teal-200 rounded-xl text-sm font-medium text-teal-700 cursor-pointer hover:bg-teal-100">
+                                                                    Take Photo
+                                                                </label>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </div>
                                             </div>
@@ -500,6 +513,20 @@ export default function DoctorDashboard() {
                                                                     <li key={i}>{m.name} — {m.dosage} for {m.duration}</li>
                                                                 ))}
                                                             </ul>
+                                                        </div>
+                                                    )}
+                                                    {(r.attachment_url as string) && (
+                                                        <div className="mt-3">
+                                                            <p className="font-semibold text-gray-700 text-sm mb-2 flex items-center gap-1"><FileText className="w-4 h-4 text-teal-600" /> Attached File:</p>
+                                                            {(r.attachment_url as string).toLowerCase().match(/\.(jpeg|jpg|gif|png)$/) != null ? (
+                                                                <a href={r.attachment_url as string} target="_blank" rel="noreferrer">
+                                                                    <img src={r.attachment_url as string} alt="Medical Attachment" className="max-h-48 rounded-lg border border-gray-200 object-cover hover:opacity-90 transition-opacity" />
+                                                                </a>
+                                                            ) : (
+                                                                <a href={r.attachment_url as string} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 px-4 py-2 bg-teal-50 text-teal-700 rounded-lg text-sm font-medium hover:bg-teal-100 transition-colors border border-teal-200">
+                                                                    <Download className="w-4 h-4" /> Download PDF/Document
+                                                                </a>
+                                                            )}
                                                         </div>
                                                     )}
                                                 </div>
@@ -653,19 +680,19 @@ export default function DoctorDashboard() {
                                                         <p className="text-xs text-gray-400 mb-4">PNG, JPG, PDF up to 10MB</p>
 
                                                         {recordFile ? (
-                                                            <div className="flex items-center gap-2 bg-teal-50 px-4 py-2 rounded-lg border border-teal-200">
+                                                            <div className="flex items-center gap-2 bg-teal-50 px-4 py-2 rounded-lg border border-teal-200 z-10 relative">
                                                                 <span className="text-sm font-medium text-teal-800 truncate max-w-[200px]">{recordFile.name}</span>
-                                                                <button type="button" onClick={() => setRecordFile(null)} className="text-red-500 hover:text-red-700 text-sm font-semibold pl-2 border-l border-teal-200">Remove</button>
+                                                                <button type="button" onClick={(e) => { e.preventDefault(); setRecordFile(null); }} className="text-red-500 hover:text-red-700 text-sm font-semibold pl-2 border-l border-teal-200">Remove</button>
                                                             </div>
                                                         ) : (
-                                                            <div className="flex gap-3">
-                                                                <input type="file" id="record-file" className="hidden" accept="image/*,.pdf" onChange={(e) => setRecordFile(e.target.files?.[0] || null)} />
-                                                                <label htmlFor="record-file" className="px-4 py-2 bg-white border border-gray-300 rounded-xl text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50 shadow-sm transition-colors">
+                                                            <div className="flex gap-3 z-10 relative">
+                                                                <input type="file" id="record-history-file" className="hidden" accept="image/*,.pdf" onChange={(e) => { if (e.target.files?.[0]) setRecordFile(e.target.files[0]); }} />
+                                                                <label htmlFor="record-history-file" className="px-4 py-2 bg-white border border-gray-300 rounded-xl text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50 shadow-sm transition-colors">
                                                                     Upload File
                                                                 </label>
 
-                                                                <input type="file" id="record-photo" className="hidden" accept="image/*" capture="environment" onChange={(e) => setRecordFile(e.target.files?.[0] || null)} />
-                                                                <label htmlFor="record-photo" className="px-4 py-2 bg-teal-50 border border-teal-200 rounded-xl text-sm font-medium text-teal-700 cursor-pointer hover:bg-teal-100 shadow-sm transition-colors">
+                                                                <input type="file" id="record-history-photo" className="hidden" accept="image/*" capture="environment" onChange={(e) => { if (e.target.files?.[0]) setRecordFile(e.target.files[0]); }} />
+                                                                <label htmlFor="record-history-photo" className="px-4 py-2 bg-teal-50 border border-teal-200 rounded-xl text-sm font-medium text-teal-700 cursor-pointer hover:bg-teal-100 shadow-sm transition-colors">
                                                                     Take Photo
                                                                 </label>
                                                             </div>
@@ -716,6 +743,20 @@ export default function DoctorDashboard() {
                                                                     <li key={i}>{m.name} — {m.dosage} for {m.duration}</li>
                                                                 ))}
                                                             </ul>
+                                                        </div>
+                                                    )}
+                                                    {(r.attachment_url as string) && (
+                                                        <div className="mt-3">
+                                                            <p className="font-semibold text-gray-700 text-sm mb-2 flex items-center gap-1"><FileText className="w-4 h-4 text-teal-600" /> Attached File:</p>
+                                                            {(r.attachment_url as string).toLowerCase().match(/\.(jpeg|jpg|gif|png)$/) != null ? (
+                                                                <a href={r.attachment_url as string} target="_blank" rel="noreferrer">
+                                                                    <img src={r.attachment_url as string} alt="Medical Attachment" className="max-h-48 rounded-lg border border-gray-200 object-cover hover:opacity-90 transition-opacity" />
+                                                                </a>
+                                                            ) : (
+                                                                <a href={r.attachment_url as string} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 px-4 py-2 bg-teal-50 text-teal-700 rounded-lg text-sm font-medium hover:bg-teal-100 transition-colors border border-teal-200">
+                                                                    <Download className="w-4 h-4" /> Download PDF/Document
+                                                                </a>
+                                                            )}
                                                         </div>
                                                     )}
                                                 </div>

@@ -267,6 +267,19 @@ export default function PatientDashboard() {
                                                 ))}
                                             </div>
                                         )}
+                                        {r.attachment_url && (
+                                            <div className="mt-3">
+                                                {(r.attachment_url as string).toLowerCase().match(/\.(jpeg|jpg|gif|png)$/) != null ? (
+                                                    <a href={r.attachment_url as string} target="_blank" rel="noreferrer">
+                                                        <img src={r.attachment_url as string} alt="Medical Attachment" className="max-h-32 rounded-lg border border-gray-200 object-cover hover:opacity-90 transition-opacity" />
+                                                    </a>
+                                                ) : (
+                                                    <a href={r.attachment_url as string} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 px-3 py-1.5 bg-gray-50 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-100 transition-colors border border-gray-200">
+                                                        <Download className="w-4 h-4" /> Download File
+                                                    </a>
+                                                )}
+                                            </div>
+                                        )}
                                     </div>
                                     <ChevronRight className="w-5 h-5 text-gray-300" />
                                 </div>
