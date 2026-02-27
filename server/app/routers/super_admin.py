@@ -79,6 +79,30 @@ async def approve_hospital(
     return {"message": "Hospital approved"}
 
 
+@router.get("/hospitals/{hospital_id}/admins")
+async def list_hospital_admins(
+    hospital_id: str,
+    current_user: dict = Depends(require_role(["SUPER_ADMIN"])),
+):
+    """List all admins for a specific hospital."""
+    admins = await users_collection.find({
+        "role": "HOSPITAL_ADMIN",
+        "hospital_id": hospital_id,
+    }).to_list(50)
+
+    return [
+        {
+            "id": str(a["_id"]),
+            "name": a["name"],
+            "email": a.get("email", ""),
+            "phone": a.get("phone", ""),
+            "unique_id": a.get("unique_id", ""),
+            "created_at": a["created_at"],
+        }
+        for a in admins
+    ]
+
+
 @router.get("/clinic-requests")
 async def list_clinic_requests(current_user: dict = Depends(require_role(["SUPER_ADMIN"]))):
     """List all pending clinic access requests from doctors."""

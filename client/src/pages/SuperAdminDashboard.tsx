@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
 import type { Hospital, PlatformAnalytics } from '../types';
-import { Heart, LogOut, Building2, Users, FileText, Shield, Check, CreditCard, Download } from 'lucide-react';
+import { Heart, LogOut, Building2, Users, FileText, Shield, Check, CreditCard, Download, Plus, ChevronDown, ChevronUp, UserCog } from 'lucide-react';
 import { downloadIdCard } from '../utils/downloadIdCard';
 import { QRCodeSVG } from 'qrcode.react';
 import LogoutModal from '../components/LogoutModal';
@@ -21,6 +21,15 @@ export default function SuperAdminDashboard() {
     const [adminForm, setAdminForm] = useState({ name: '', email: '', phone: '', password: '' });
     const [adminLoading, setAdminLoading] = useState(false);
     const [clinicRequests, setClinicRequests] = useState<{ id: string; doctor_id: string; doctor_name: string; doctor_license: string; created_at: string }[]>([]);
+
+    // New: Hospital creation
+    const [showAddHospital, setShowAddHospital] = useState(false);
+    const [hospForm, setHospForm] = useState({ name: '', registration_number: '', city: '', state: '', phone: '' });
+    const [hospLoading, setHospLoading] = useState(false);
+
+    // New: Admins per hospital
+    const [expandedHospital, setExpandedHospital] = useState<string | null>(null);
+    const [hospitalAdmins, setHospitalAdmins] = useState<Record<string, { id: string; name: string; email: string; phone: string; unique_id: string; created_at: string }[]>>({});
 
     useEffect(() => { loadAll(); }, []);
 
@@ -70,11 +79,52 @@ export default function SuperAdminDashboard() {
             alert(`✅ Admin created!\nEmail: ${res.data.email}\nAdmin ID: ${res.data.unique_id}`);
             setCreateAdminFor(null);
             setAdminForm({ name: '', email: '', phone: '', password: '' });
+            loadAdmins(hospitalId);
+            loadAll();
         } catch (err: unknown) {
             const error = err as { response?: { data?: { detail?: string } } };
             alert(error.response?.data?.detail || 'Failed to create admin');
         } finally {
             setAdminLoading(false);
+        }
+    };
+
+    const createHospital = async () => {
+        if (!hospForm.name || !hospForm.registration_number) {
+            alert('Hospital name and registration number are required'); return;
+        }
+        setHospLoading(true);
+        try {
+            await api.post('/super/hospitals', {
+                name: hospForm.name,
+                registration_number: hospForm.registration_number,
+                address: { city: hospForm.city, state: hospForm.state },
+                phone: hospForm.phone,
+            });
+            setHospForm({ name: '', registration_number: '', city: '', state: '', phone: '' });
+            setShowAddHospital(false);
+            loadAll();
+        } catch (err: unknown) {
+            const error = err as { response?: { data?: { detail?: string } } };
+            alert(error.response?.data?.detail || 'Failed to create hospital');
+        } finally {
+            setHospLoading(false);
+        }
+    };
+
+    const loadAdmins = async (hospitalId: string) => {
+        try {
+            const res = await api.get(`/super/hospitals/${hospitalId}/admins`);
+            setHospitalAdmins(prev => ({ ...prev, [hospitalId]: res.data }));
+        } catch { /* silent */ }
+    };
+
+    const toggleExpand = (hospitalId: string) => {
+        if (expandedHospital === hospitalId) {
+            setExpandedHospital(null);
+        } else {
+            setExpandedHospital(hospitalId);
+            loadAdmins(hospitalId);
         }
     };
 
@@ -168,54 +218,131 @@ export default function SuperAdminDashboard() {
                 )}
 
                 {tab === 'hospitals' && (
-                    <div className="space-y-3">
-                        {hospitals.map((h) => (
-                            <div key={h.id} className="bg-white rounded-xl border border-teal-100 p-5">
+                    <div className="space-y-4">
+                        {/* Add Hospital Button / Form */}
+                        {!showAddHospital ? (
+                            <button onClick={() => setShowAddHospital(true)}
+                                className="w-full py-3 border-2 border-dashed border-teal-300 rounded-xl text-teal-600 font-medium hover:bg-teal-50 transition-colors flex items-center justify-center gap-2">
+                                <Plus className="w-5 h-5" /> Add New Hospital
+                            </button>
+                        ) : (
+                            <div className="bg-white rounded-2xl border-2 border-teal-200 p-6 space-y-4">
                                 <div className="flex items-center justify-between">
-                                    <div>
+                                    <h3 className="font-semibold text-gray-900 flex items-center gap-2">
+                                        <Building2 className="w-5 h-5 text-teal-600" /> Register New Hospital
+                                    </h3>
+                                    <button onClick={() => setShowAddHospital(false)} className="text-sm text-gray-400 hover:text-gray-600">Cancel</button>
+                                </div>
+                                <div className="grid grid-cols-2 gap-3">
+                                    <input value={hospForm.name} onChange={(e) => setHospForm({ ...hospForm, name: e.target.value })}
+                                        placeholder="Hospital Name *" className="px-3 py-2.5 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                    <input value={hospForm.registration_number} onChange={(e) => setHospForm({ ...hospForm, registration_number: e.target.value })}
+                                        placeholder="Registration Number *" className="px-3 py-2.5 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                    <input value={hospForm.city} onChange={(e) => setHospForm({ ...hospForm, city: e.target.value })}
+                                        placeholder="City" className="px-3 py-2.5 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                    <input value={hospForm.state} onChange={(e) => setHospForm({ ...hospForm, state: e.target.value })}
+                                        placeholder="State" className="px-3 py-2.5 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                    <input value={hospForm.phone} onChange={(e) => setHospForm({ ...hospForm, phone: e.target.value })}
+                                        placeholder="Phone" className="col-span-2 px-3 py-2.5 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                </div>
+                                <button onClick={createHospital} disabled={hospLoading}
+                                    className="px-6 py-2.5 bg-gradient-to-r from-teal-500 to-emerald-600 text-white rounded-xl text-sm font-medium hover:shadow-lg disabled:opacity-50">
+                                    {hospLoading ? 'Creating...' : 'Register Hospital'}
+                                </button>
+                            </div>
+                        )}
+
+                        {/* Hospital Cards */}
+                        {hospitals.map((h) => (
+                            <div key={h.id} className="bg-white rounded-xl border border-teal-100 overflow-hidden">
+                                {/* Header */}
+                                <div className="p-5">
+                                    <div className="flex items-center justify-between">
+                                        <div className="flex-1">
+                                            <div className="flex items-center gap-2">
+                                                <Building2 className="w-5 h-5 text-gray-400" />
+                                                <span className="font-semibold text-gray-900">{h.name}</span>
+                                                {h.is_approved ? (
+                                                    <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full flex items-center gap-1"><Check className="w-3 h-3" /> Approved</span>
+                                                ) : (
+                                                    <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">Pending</span>
+                                                )}
+                                            </div>
+                                            <p className="text-sm text-gray-500 mt-1">Reg: {h.registration_number} · {h.address?.city || 'N/A'}</p>
+                                        </div>
                                         <div className="flex items-center gap-2">
-                                            <Building2 className="w-5 h-5 text-gray-400" />
-                                            <span className="font-semibold text-gray-900">{h.name}</span>
-                                            {h.is_approved ? (
-                                                <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full flex items-center gap-1"><Check className="w-3 h-3" /> Approved</span>
-                                            ) : (
-                                                <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">Pending</span>
+                                            {!h.is_approved && (
+                                                <button onClick={() => approveHospital(h.id)}
+                                                    className="px-4 py-2 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600">Approve</button>
+                                            )}
+                                            {h.is_approved && (
+                                                <button onClick={() => toggleExpand(h.id)}
+                                                    className="px-4 py-2 bg-gray-100 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-200 flex items-center gap-1">
+                                                    <UserCog className="w-4 h-4" />
+                                                    Manage
+                                                    {expandedHospital === h.id ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                                                </button>
                                             )}
                                         </div>
-                                        <p className="text-sm text-gray-500 mt-1">Reg: {h.registration_number} · {h.address?.city || 'N/A'}</p>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        {!h.is_approved && (
-                                            <button onClick={() => approveHospital(h.id)}
-                                                className="px-4 py-2 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600">Approve</button>
-                                        )}
-                                        {h.is_approved && (
-                                            <button onClick={() => setCreateAdminFor(createAdminFor === h.id ? null : h.id)}
-                                                className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors ${createAdminFor === h.id ? 'bg-gray-200 text-gray-700' : 'bg-blue-500 text-white hover:bg-blue-600'
-                                                    }`}>
-                                                {createAdminFor === h.id ? 'Cancel' : '+ Create Admin'}
-                                            </button>
-                                        )}
                                     </div>
                                 </div>
 
-                                {createAdminFor === h.id && (
-                                    <div className="mt-4 pt-4 border-t border-gray-100 space-y-3">
-                                        <p className="text-sm font-medium text-gray-700">Create Hospital Admin for {h.name}</p>
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <input value={adminForm.name} onChange={(e) => setAdminForm({ ...adminForm, name: e.target.value })}
-                                                placeholder="Admin Name" className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
-                                            <input type="email" value={adminForm.email} onChange={(e) => setAdminForm({ ...adminForm, email: e.target.value })}
-                                                placeholder="Email" className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
-                                            <input value={adminForm.phone} onChange={(e) => setAdminForm({ ...adminForm, phone: e.target.value })}
-                                                placeholder="Phone" className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
-                                            <input type="password" value={adminForm.password} onChange={(e) => setAdminForm({ ...adminForm, password: e.target.value })}
-                                                placeholder="Password (min 6)" className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                {/* Expanded Section: Admins + Create Admin */}
+                                {expandedHospital === h.id && h.is_approved && (
+                                    <div className="border-t border-gray-100 bg-gray-50 p-5 space-y-4">
+                                        {/* Current Admins */}
+                                        <div>
+                                            <h4 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
+                                                <Users className="w-4 h-4 text-teal-500" /> Current Admins
+                                            </h4>
+                                            {(hospitalAdmins[h.id] || []).length === 0 ? (
+                                                <p className="text-sm text-gray-400 italic">No admins assigned yet</p>
+                                            ) : (
+                                                <div className="space-y-2">
+                                                    {(hospitalAdmins[h.id] || []).map((admin) => (
+                                                        <div key={admin.id} className="flex items-center justify-between bg-white rounded-xl px-4 py-3 border border-gray-100">
+                                                            <div>
+                                                                <p className="font-medium text-gray-900 text-sm">{admin.name}</p>
+                                                                <p className="text-xs text-gray-500">{admin.email} · {admin.unique_id}</p>
+                                                            </div>
+                                                            <span className="text-xs text-gray-400">{new Date(admin.created_at).toLocaleDateString()}</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
                                         </div>
-                                        <button onClick={() => createAdmin(h.id)} disabled={adminLoading}
-                                            className="px-6 py-2 bg-gradient-to-r from-teal-500 to-emerald-600 text-white rounded-xl text-sm font-medium hover:shadow-lg disabled:opacity-50">
-                                            {adminLoading ? 'Creating...' : 'Create Admin'}
-                                        </button>
+
+                                        {/* Add Admin Form */}
+                                        <div className="border-t border-gray-200 pt-4">
+                                            {createAdminFor !== h.id ? (
+                                                <button onClick={() => { setCreateAdminFor(h.id); setAdminForm({ name: '', email: '', phone: '', password: '' }); }}
+                                                    className="px-4 py-2 bg-blue-500 text-white rounded-xl text-sm font-medium hover:bg-blue-600 flex items-center gap-1">
+                                                    <Plus className="w-4 h-4" /> Add New Admin
+                                                </button>
+                                            ) : (
+                                                <div className="space-y-3">
+                                                    <p className="text-sm font-medium text-gray-700">Create Admin for {h.name}</p>
+                                                    <div className="grid grid-cols-2 gap-3">
+                                                        <input value={adminForm.name} onChange={(e) => setAdminForm({ ...adminForm, name: e.target.value })}
+                                                            placeholder="Admin Name" className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                                        <input type="email" value={adminForm.email} onChange={(e) => setAdminForm({ ...adminForm, email: e.target.value })}
+                                                            placeholder="Email" className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                                        <input value={adminForm.phone} onChange={(e) => setAdminForm({ ...adminForm, phone: e.target.value })}
+                                                            placeholder="Phone" className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                                        <input type="password" value={adminForm.password} onChange={(e) => setAdminForm({ ...adminForm, password: e.target.value })}
+                                                            placeholder="Password (min 6)" className="px-3 py-2 rounded-xl border border-gray-200 text-sm focus:border-teal-400 outline-none" />
+                                                    </div>
+                                                    <div className="flex gap-2">
+                                                        <button onClick={() => createAdmin(h.id)} disabled={adminLoading}
+                                                            className="px-6 py-2 bg-gradient-to-r from-teal-500 to-emerald-600 text-white rounded-xl text-sm font-medium hover:shadow-lg disabled:opacity-50">
+                                                            {adminLoading ? 'Creating...' : 'Create Admin'}
+                                                        </button>
+                                                        <button onClick={() => setCreateAdminFor(null)}
+                                                            className="px-4 py-2 text-gray-500 text-sm hover:text-gray-700">Cancel</button>
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
                                     </div>
                                 )}
                             </div>
