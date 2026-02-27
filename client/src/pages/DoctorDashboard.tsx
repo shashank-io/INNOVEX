@@ -67,7 +67,7 @@ export default function DoctorDashboard() {
     const [scanning, setScanning] = useState(false);
 
     // Register patient
-    const [regForm, setRegForm] = useState({ name: '', aadhaar_number: '', phone: '', dob: '', gender: 'Male', blood_group: 'Unknown', allergies: '', emergency_contact: '', password: '' });
+    const [regForm, setRegForm] = useState({ name: '', aadhaar_number: '', dob: '', gender: 'Male', blood_group: 'Unknown', allergies: '', emergency_contact: '', password: '' });
     const [regResult, setRegResult] = useState<{ health_id: string; name: string } | null>(null);
     const [regAadhaarVerified, setRegAadhaarVerified] = useState(false);
     const [regOtpSent, setRegOtpSent] = useState(false);
@@ -302,7 +302,7 @@ export default function DoctorDashboard() {
                 allergies: regForm.allergies ? regForm.allergies.split(',').map((a) => a.trim()) : [],
             });
             setRegResult({ health_id: res.data.health_id, name: res.data.name });
-            setRegForm({ name: '', aadhaar_number: '', phone: '', dob: '', gender: 'Male', blood_group: 'Unknown', allergies: '', emergency_contact: '', password: '' });
+            setRegForm({ name: '', aadhaar_number: '', dob: '', gender: 'Male', blood_group: 'Unknown', allergies: '', emergency_contact: '', password: '' });
             setRegAadhaarVerified(false); setRegOtpSent(false); setRegOtpVerified(false); setRegOtp('');
         } catch (err: unknown) {
             const error = err as { response?: { data?: { detail?: string } } };
@@ -1115,7 +1115,7 @@ export default function DoctorDashboard() {
 
                                     {regAadhaarVerified && !regOtpVerified && (
                                         <div className="space-y-3 mb-4 bg-gray-50 rounded-xl p-4 border border-gray-100">
-                                            <p className="text-sm text-gray-600">Aadhaar verified! Linked phone: {regMaskedPhone}</p>
+                                            <p className="text-sm text-gray-600">Aadhaar found! OTP will be sent on {regMaskedPhone} for verification.</p>
                                             {!regOtpSent ? (
                                                 <button type="button" onClick={sendRegOtp}
                                                     className="w-full py-2.5 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600">
@@ -1136,7 +1136,7 @@ export default function DoctorDashboard() {
 
                                     {regOtpVerified && (
                                         <div className="flex items-center gap-2 text-green-600 bg-green-50 px-3 py-2 rounded-xl border border-green-200 text-sm mb-4">
-                                            ✅ Aadhaar & OTP verified
+                                            ✅ Aadhaar verified successfully!
                                         </div>
                                     )}
 
@@ -1144,7 +1144,10 @@ export default function DoctorDashboard() {
                                     {regOtpVerified && (
                                         <form onSubmit={registerPatient} className="space-y-3">
                                             <input value={regForm.name} onChange={(e) => setRegForm({ ...regForm, name: e.target.value })} placeholder="Full Name (as on Aadhaar)" required className={inputClass} />
-                                            <input value={regForm.phone} onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })} placeholder="Phone Number (optional)" className={inputClass} />
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Date of Birth *</label>
+                                                <input type="date" value={regForm.dob} onChange={(e) => setRegForm({ ...regForm, dob: e.target.value })} required className={inputClass} />
+                                            </div>
                                             <select value={regForm.gender} onChange={(e) => setRegForm({ ...regForm, gender: e.target.value })} className={inputClass}>
                                                 <option value="Male">Male</option>
                                                 <option value="Female">Female</option>
@@ -1227,11 +1230,10 @@ export default function DoctorDashboard() {
                                                         <Brain className="w-3.5 h-3.5 text-white" />
                                                     </div>
                                                 )}
-                                                <div className={`max-w-[85%] rounded-2xl text-sm ${
-                                                    m.role === 'user'
+                                                <div className={`max-w-[85%] rounded-2xl text-sm ${m.role === 'user'
                                                         ? 'bg-teal-500 text-white px-4 py-2.5'
                                                         : 'bg-white border border-gray-200 text-gray-700 px-5 py-4 shadow-sm'
-                                                }`}>
+                                                    }`}>
                                                     {m.role === 'user' ? (
                                                         <span className="whitespace-pre-wrap">{m.content}</span>
                                                     ) : (
