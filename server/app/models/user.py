@@ -25,7 +25,7 @@ class UserRegister(BaseModel):
 
     # Common fields
     name: str = Field(..., min_length=2, max_length=100)
-    phone: str = Field(..., min_length=10, max_length=15)
+    phone: Optional[str] = None
     password: str = Field(..., min_length=6)
 
     # Optional for patients (elderly/children may not have)
@@ -72,7 +72,7 @@ class UserResponse(BaseModel):
     id: str
     name: str
     email: Optional[str] = None
-    phone: str
+    phone: Optional[str] = ""
     role: UserRole
     unique_id: Optional[str] = None
     specialization: Optional[str] = None

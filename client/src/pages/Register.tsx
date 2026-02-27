@@ -36,7 +36,7 @@ export default function Register() {
 
     // Patient form
     const [patForm, setPatForm] = useState({
-        aadhaar_number: '', name: '', phone: '', gender: 'Male', blood_group: 'Unknown', password: '',
+        aadhaar_number: '', name: '', dob: '', gender: 'Male', blood_group: 'Unknown', password: '',
     });
 
     // --- Verification Handlers ---
@@ -141,9 +141,9 @@ export default function Register() {
             await register({
                 role: 'PATIENT',
                 name: patForm.name,
-                phone: patForm.phone,
                 password: patForm.password,
                 aadhaar_number: patForm.aadhaar_number,
+                dob: patForm.dob,
                 gender: patForm.gender,
                 blood_group: patForm.blood_group,
             });
@@ -169,7 +169,7 @@ export default function Register() {
         setMaskedPhone('');
         setError('');
         setDocForm({ license_number: '', state: '', name: '', phone: '', password: '' });
-        setPatForm({ aadhaar_number: '', name: '', phone: '', gender: 'Male', blood_group: 'Unknown', password: '' });
+        setPatForm({ aadhaar_number: '', name: '', dob: '', gender: 'Male', blood_group: 'Unknown', password: '' });
     };
 
     return (
@@ -320,11 +320,11 @@ export default function Register() {
                             ) : (
                                 <>
                                     <div className="flex items-center gap-2 text-green-600 bg-green-50 px-4 py-3 rounded-xl border border-green-200">
-                                        <CheckCircle className="w-5 h-5" /> Aadhaar verified! Linked phone: {maskedPhone}
+                                        <CheckCircle className="w-5 h-5" /> Aadhaar found! OTP will be sent on {maskedPhone} for verification.
                                     </div>
 
                                     <hr className="border-gray-100" />
-                                    <p className="text-sm text-gray-600">An OTP will be sent to your Aadhaar-linked mobile number for verification.</p>
+                                    <p className="text-sm text-gray-600">Click below to receive OTP on your Aadhaar-linked mobile number.</p>
 
                                     {!otpSent ? (
                                         <button type="button" onClick={() => sendOtp(patForm.aadhaar_number)} disabled={verifyLoading}
@@ -343,7 +343,7 @@ export default function Register() {
                                         </div>
                                     ) : (
                                         <div className="flex items-center gap-2 text-green-600 bg-green-50 px-4 py-3 rounded-xl border border-green-200">
-                                            <CheckCircle className="w-5 h-5" /> OTP verified successfully!
+                                            <CheckCircle className="w-5 h-5" /> Aadhaar verified successfully!
                                         </div>
                                     )}
                                 </>
@@ -398,9 +398,9 @@ export default function Register() {
                                 <input type="text" value={patForm.name} onChange={(e) => setPatForm({ ...patForm, name: e.target.value })} required className={inputClass} />
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1.5">Phone Number (optional)</label>
-                                <input type="tel" value={patForm.phone} onChange={(e) => setPatForm({ ...patForm, phone: e.target.value })}
-                                    placeholder="Optional" className={inputClass} />
+                                <label className="block text-sm font-medium text-gray-700 mb-1.5">Date of Birth *</label>
+                                <input type="date" value={patForm.dob} onChange={(e) => setPatForm({ ...patForm, dob: e.target.value })} required
+                                    className={inputClass} />
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 <div>

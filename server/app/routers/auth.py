@@ -81,6 +81,8 @@ async def register(data: UserRegister):
             raise HTTPException(status_code=400, detail="Aadhaar number is required for patients")
         if not re.match(r"^\d{12}$", data.aadhaar_number):
             raise HTTPException(status_code=400, detail="Aadhaar number must be exactly 12 digits")
+        if not data.dob:
+            raise HTTPException(status_code=400, detail="Date of birth is required for patients")
 
         # Check if Aadhaar already used
         aadhaar_hash = _hash_aadhaar(data.aadhaar_number)
@@ -100,10 +102,11 @@ async def register(data: UserRegister):
         if existing:
             raise HTTPException(status_code=400, detail="Email already registered")
 
-    # Check phone uniqueness within the same role (a person can be both doctor and patient)
-    existing_phone = await users_collection.find_one({"phone": data.phone, "role": role})
-    if existing_phone:
-        raise HTTPException(status_code=400, detail="Phone number already registered for this role")
+    # Check phone uniqueness within the same role (only if phone provided)
+    if data.phone:
+        existing_phone = await users_collection.find_one({"phone": data.phone, "role": role})
+        if existing_phone:
+            raise HTTPException(status_code=400, detail="Phone number already registered for this role")
 
     # Generate unique role-based ID
     unique_id = await _generate_unique_id(role)
@@ -112,7 +115,7 @@ async def register(data: UserRegister):
     user_doc = {
         "name": data.name,
         "email": data.email or "",
-        "phone": data.phone,
+        "phone": data.phone or "",
         "password_hash": hash_password(data.password),
         "role": role,
         "unique_id": unique_id,
@@ -139,7 +142,7 @@ async def register(data: UserRegister):
             "name": data.name,
             "aadhaar_hash": aadhaar_hash,
             "aadhaar_masked": _mask_aadhaar(data.aadhaar_number),
-            "phone": data.phone,
+            "phone": data.phone or "",
             "email": data.email or "",
             "dob": data.dob or "",
             "gender": data.gender or "",
@@ -157,7 +160,7 @@ async def register(data: UserRegister):
         id=user_id,
         name=data.name,
         email=data.email or "",
-        phone=data.phone,
+        phone=data.phone or "",
         role=data.role,
         unique_id=unique_id,
         specialization=data.specialization,
