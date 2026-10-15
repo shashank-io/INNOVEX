@@ -7,10 +7,23 @@ from app.models.consent import ConsentRequestCreate, ConsentApprove, ConsentResp
 from app.middleware.auth import get_current_user
 from app.middleware.rbac import require_role
 from app.services.audit import log_access
+from app.services.websocket_manager import ws_manager
 
 router = APIRouter(prefix="/api/consent", tags=["Consent"])
 
 MOCK_OTP = "123456"  # Hackathon mock OTP
+
+
+async def _get_patient_user_id(patient: dict) -> str | None:
+    """Helper to locate the user_id for a patient so real-time events can be pushed."""
+    if not patient:
+        return None
+    if patient.get("user_id"):
+        return str(patient["user_id"])
+    user = await users_collection.find_one({"unique_id": patient.get("health_id")})
+    if user:
+        return str(user["_id"])
+    return None
 
 
 @router.post("/request", response_model=ConsentResponse, status_code=status.HTTP_201_CREATED)
@@ -68,6 +81,20 @@ async def request_consent(
     }
 
     result = await consent_collection.insert_one(consent_doc)
+
+    # Real-time WebSocket Push to Patient (no polling needed)
+    patient_user_id = await _get_patient_user_id(patient)
+    if patient_user_id:
+        await ws_manager.send_to_user(patient_user_id, {
+            "type": "CONSENT_REQUESTED",
+            "message": f"Dr. {current_user['name']} has requested access to your medical records.",
+            "data": {
+                "consent_id": str(result.inserted_id),
+                "doctor_name": current_user["name"],
+                "purpose": data.purpose,
+                "duration": data.duration,
+            }
+        })
 
     return ConsentResponse(
         id=str(result.inserted_id),
@@ -127,6 +154,27 @@ async def approve_consent(
         details=f"Approved access for doctor {consent['requester_id']}",
     )
 
+    # Real-time WebSocket Push to Doctor (instant live UI update)
+    doctor_user_id = str(consent["requester_id"])
+    await ws_manager.send_to_user(doctor_user_id, {
+        "type": "CONSENT_APPROVED",
+        "message": f"Patient {patient['name']} approved your record access request! Access active for {granted_duration} mins.",
+        "data": {
+            "consent_id": consent_id,
+            "patient_id": consent["patient_id"],
+            "patient_name": patient["name"],
+            "patient_health_id": patient["health_id"],
+            "duration": granted_duration,
+        }
+    })
+
+    # Real-time notification to patient's own other open tabs
+    await ws_manager.send_to_user(current_user["id"], {
+        "type": "CONSENT_STATUS_CHANGED",
+        "message": "Consent successfully approved.",
+        "data": { "consent_id": consent_id, "status": "APPROVED" }
+    })
+
     return {"message": f"Consent approved. Doctor now has {granted_duration}-minute access."}
 
 
@@ -149,6 +197,18 @@ async def deny_consent(
         {"$set": {"status": "DENIED"}},
     )
 
+    # Push to Doctor
+    doctor_user_id = str(consent["requester_id"])
+    await ws_manager.send_to_user(doctor_user_id, {
+        "type": "CONSENT_DENIED",
+        "message": f"Patient {patient['name']} declined the record access request.",
+        "data": {
+            "consent_id": consent_id,
+            "patient_id": consent["patient_id"],
+            "status": "DENIED"
+        }
+    })
+
     return {"message": "Consent denied."}
 
 
@@ -166,6 +226,17 @@ async def cancel_consent(
     
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Pending consent request not found")
+
+    # Notify patient
+    patient = await patients_collection.find_one({"_id": ObjectId(patient_id)})
+    if patient:
+        patient_user_id = await _get_patient_user_id(patient)
+        if patient_user_id:
+            await ws_manager.send_to_user(patient_user_id, {
+                "type": "CONSENT_CANCELLED",
+                "message": f"Dr. {current_user['name']} cancelled their record access request.",
+                "data": { "patient_id": patient_id }
+            })
         
     return {"message": "Consent request cancelled."}
 
@@ -201,7 +272,66 @@ async def revoke_consent(
         details=f"Revoked access for doctor {consent['requester_id']}",
     )
 
+    # Push to Doctor
+    doctor_user_id = str(consent["requester_id"])
+    await ws_manager.send_to_user(doctor_user_id, {
+        "type": "CONSENT_REVOKED",
+        "message": f"Access permissions for patient {patient['name']} were revoked.",
+        "data": {
+            "consent_id": consent_id,
+            "patient_id": consent["patient_id"],
+            "status": "REVOKED"
+        }
+    })
+
     return {"message": "Consent revoked. Doctor no longer has access."}
+
+
+@router.post("/release/{patient_id}")
+async def release_consent(
+    patient_id: str,
+    current_user: dict = Depends(require_role(["DOCTOR"])),
+):
+    """Doctor voluntarily ends their active access session early before timer expires."""
+    consent = await consent_collection.find_one({
+        "patient_id": patient_id,
+        "requester_id": current_user["id"],
+        "status": "APPROVED",
+    })
+    if not consent:
+        raise HTTPException(status_code=404, detail="Active consent session not found")
+
+    now = datetime.utcnow()
+    await consent_collection.update_one(
+        {"_id": consent["_id"]},
+        {"$set": {
+            "status": "EXPIRED",
+            "expires_at": now,
+            "released_by_doctor": True,
+        }},
+    )
+
+    await log_access(
+        patient_id=patient_id,
+        accessor_id=current_user["id"],
+        accessor_role="DOCTOR",
+        action="DOCTOR_RELEASE",
+        resource_type="consent",
+        details="Doctor voluntarily concluded consultation and released record access early",
+    )
+
+    # Real-time WebSocket Push to Patient
+    patient = await patients_collection.find_one({"_id": ObjectId(patient_id)})
+    if patient:
+        patient_user_id = await _get_patient_user_id(patient)
+        if patient_user_id:
+            await ws_manager.send_to_user(patient_user_id, {
+                "type": "CONSENT_RELEASED",
+                "message": f"Dr. {current_user['name']} has concluded the consultation and released record access.",
+                "data": { "patient_id": patient_id }
+            })
+
+    return {"message": "Access permission released successfully."}
 
 
 @router.get("/my")

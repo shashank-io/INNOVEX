@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
-import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users, FileText, CreditCard, Camera, Download, Building2, ShieldCheck, Clock, Lock, Activity } from 'lucide-react';
+import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users, FileText, CreditCard, Camera, Download, Building2, ShieldCheck, Clock, Lock, Activity, ChevronDown, ChevronUp, Bookmark, BookmarkCheck, Trash2, UserCheck } from 'lucide-react';
 import { downloadIdCard } from '../utils/downloadIdCard';
 import { QRCodeSVG } from 'qrcode.react';
 import { Html5Qrcode } from 'html5-qrcode';
 import LogoutModal from '../components/LogoutModal';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { useLiveUpdates, type LiveEvent } from '../hooks/useLiveUpdates';
+import LiveToast, { type ToastData } from '../components/LiveToast';
 
 const drName = (n: string) => (n?.startsWith('Dr.') || n?.startsWith('Dr ') ? n : `Dr. ${n}`);
 
@@ -27,6 +29,8 @@ interface MyPatient {
     record_count: number;
     has_active_consent: boolean;
     expires_at?: string;
+    is_saved?: boolean;
+    is_pending?: boolean;
 }
 
 
@@ -43,9 +47,28 @@ const getTimeRemaining = (expiresAt: string | null | undefined): string | null =
     return `${hrs}h ${mins % 60}m`;
 };
 
+const formatVisitDate = (dateStr?: string | null): string => {
+    if (!dateStr) return 'Past Visit';
+    try {
+        const cleanStr = dateStr.endsWith('Z') ? dateStr : `${dateStr}Z`;
+        const dateObj = new Date(cleanStr);
+        const validDate = isNaN(dateObj.getTime()) ? new Date(dateStr) : dateObj;
+        if (isNaN(validDate.getTime())) return dateStr;
+        const today = new Date();
+        if (validDate.toDateString() === today.toDateString()) {
+            return 'Today';
+        }
+        return validDate.toLocaleDateString();
+    } catch {
+        return 'Past Visit';
+    }
+};
+
 export default function DoctorDashboard() {
     const { user, logout } = useAuth();
     const [showLogoutModal, setShowLogoutModal] = useState(false);
+    const [showIdCard, setShowIdCard] = useState(false);
+    const [liveToast, setLiveToast] = useState<ToastData | null>(null);
     const [tab, setTab] = useState<'active' | 'history' | 'lookup' | 'register' | 'ai'>(
         (localStorage.getItem('doctorTab') as any) || 'active'
     );
@@ -57,6 +80,48 @@ export default function DoctorDashboard() {
     const [patientTimeline, setPatientTimeline] = useState<{ patient: Record<string, unknown>; records: Record<string, unknown>[] } | null>(null);
     const [tick, setTick] = useState(0);
     const [pendingRequests, setPendingRequests] = useState<Set<string>>(new Set());
+
+    // Live real-time socket listener (instant push without polling)
+    useLiveUpdates({
+        onEvent: (event: LiveEvent) => {
+            // Automatically sync dashboard without reloading or polling
+            loadActivePatients();
+            loadMyPatients();
+
+            if (healthIdSearch.trim()) {
+                lookupPatient();
+            }
+
+            if (selectedPatient && event.data?.patient_id === selectedPatient) {
+                loadTimeline(selectedPatient);
+            }
+
+            const approvedPatientId = event.data?.patient_id;
+            if (event.type === 'CONSENT_APPROVED' && approvedPatientId) {
+                setPendingRequests(prev => {
+                    const updated = new Set(prev);
+                    updated.delete(approvedPatientId);
+                    return updated;
+                });
+            }
+
+            let title = 'Live Sync Update';
+            if (event.type === 'CONSENT_APPROVED') {
+                title = 'Access Request Approved!';
+            } else if (event.type === 'CONSENT_DENIED') {
+                title = 'Access Request Declined';
+            } else if (event.type === 'CONSENT_REVOKED') {
+                title = 'Consent Revoked';
+            }
+
+            setLiveToast({
+                id: Date.now().toString(),
+                type: event.type,
+                title,
+                message: event.message || 'Patient access status updated live.',
+            });
+        },
+    });
 
     // Lookup
     const [healthIdSearch, setHealthIdSearch] = useState('');
@@ -190,6 +255,7 @@ export default function DoctorDashboard() {
             const res = await api.get(`/patients/${patientId}/timeline`);
             setPatientTimeline(res.data);
             setSelectedPatient(patientId);
+            loadMyPatients();
         } catch (err: unknown) {
             const error = err as { response?: { data?: { detail?: string } } };
             alert(error.response?.data?.detail || 'Failed to load');
@@ -261,6 +327,58 @@ export default function DoctorDashboard() {
         } catch (err: unknown) {
             const error = err as { response?: { data?: { detail?: string } } };
             alert(error.response?.data?.detail || 'Failed to cancel');
+        }
+    };
+
+    const releaseConsent = async (patientId: string, patientName?: string) => {
+        const confirmed = window.confirm(
+            `Are you sure you want to end this consultation early and release record access for ${patientName || 'this patient'}?\n\nThis patient will remain in your Patient History.`
+        );
+        if (!confirmed) return;
+
+        try {
+            await api.post(`/consent/release/${patientId}`);
+            if (selectedPatient === patientId) {
+                setSelectedPatient(null);
+                setPatientTimeline(null);
+            }
+            loadActivePatients();
+            loadMyPatients();
+            setLiveToast({
+                id: Date.now().toString(),
+                type: 'CONSENT_REVOKED',
+                title: 'Session Concluded',
+                message: `Record access permission for ${patientName || 'patient'} has been released.`,
+            });
+        } catch (err: unknown) {
+            const error = err as { response?: { data?: { detail?: string } } };
+            alert(error.response?.data?.detail || 'Failed to release consent');
+        }
+    };
+
+    const addPatientToHistory = async (patientId: string, patientName?: string) => {
+        try {
+            await api.post(`/patients/my-patients/add/${patientId}`);
+            loadMyPatients();
+            setLiveToast({
+                id: Date.now().toString(),
+                type: 'RECORD_ADDED',
+                title: 'Added to History',
+                message: `${patientName || 'Patient'} is now saved in your Patient History.`,
+            });
+        } catch (err: unknown) {
+            const error = err as { response?: { data?: { detail?: string } } };
+            alert(error.response?.data?.detail || 'Failed to add patient to history');
+        }
+    };
+
+    const removePatientFromHistory = async (patientId: string) => {
+        if (!window.confirm('Remove this patient from your history list?')) return;
+        try {
+            await api.delete(`/patients/my-patients/remove/${patientId}`);
+            loadMyPatients();
+        } catch {
+            alert('Failed to remove from history');
         }
     };
 
@@ -339,6 +457,7 @@ export default function DoctorDashboard() {
 
             alert('Record created!');
             loadTimeline(selectedPatient);
+            loadMyPatients();
             setRecForm({ type: 'DIAGNOSIS', title: '', description: '', record_date: new Date().toISOString().split('T')[0], medicines: [{ name: '', dosage: '', duration: '' }] });
             setRecordFile(null);
         } catch (err: unknown) {
@@ -378,59 +497,128 @@ export default function DoctorDashboard() {
     const inputClass = 'w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:border-teal-400 focus:ring-2 focus:ring-teal-100 outline-none text-sm';
 
     return (
-        <div className="min-h-screen bg-gradient-to-br from-teal-50 via-white to-emerald-50">
-            <nav className="flex items-center justify-between px-6 py-4 bg-white/80 backdrop-blur-md border-b border-teal-100">
-                <div className="flex items-center gap-2">
-                    <div className="w-9 h-9 bg-gradient-to-br from-teal-500 to-emerald-600 rounded-xl flex items-center justify-center">
+        <div className="min-h-screen bg-gradient-to-br from-teal-50 via-white to-emerald-50 text-gray-900 w-full max-w-full overflow-x-hidden">
+            {/* Sticky Modern Navbar */}
+            <nav className="sticky top-0 z-40 flex items-center justify-between px-4 sm:px-6 py-3.5 bg-white/85 backdrop-blur-md border-b border-teal-100/80 shadow-xs">
+                <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 bg-gradient-to-br from-teal-500 to-emerald-600 rounded-xl flex items-center justify-center shadow-sm shadow-teal-500/20 shrink-0">
                         <Heart className="w-5 h-5 text-white" />
                     </div>
-                    <span className="text-xl font-bold bg-gradient-to-r from-teal-600 to-emerald-600 bg-clip-text text-transparent">MedLedger</span>
+                    <div className="flex items-center">
+                        <span className="text-lg sm:text-xl font-extrabold bg-gradient-to-r from-teal-600 to-emerald-600 bg-clip-text text-transparent">MedLedger</span>
+                        <span className="hidden sm:inline-block text-[10px] uppercase font-bold tracking-widest text-teal-700 ml-2.5 px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200/60">Doctor</span>
+                    </div>
                 </div>
-                <div className="flex items-center gap-3">
-                    <span className="text-sm text-gray-600">🩺 {drName(user?.name || '')}</span>
-                    <button onClick={() => setShowLogoutModal(true)} className="p-2 text-gray-400 hover:text-red-500"><LogOut className="w-5 h-5" /></button>
+                <div className="flex items-center gap-2 sm:gap-3">
+                    <div className="flex items-center gap-2 px-3 py-1.5 bg-teal-50/80 border border-teal-100/80 rounded-full">
+                        <span className="text-xs sm:text-sm font-semibold text-teal-900 truncate max-w-[130px] sm:max-w-none">
+                            🩺 {drName(user?.name || '')}
+                        </span>
+                    </div>
+                    <button 
+                        onClick={() => setShowLogoutModal(true)} 
+                        title="Sign Out"
+                        className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
+                    >
+                        <LogOut className="w-5 h-5" />
+                    </button>
                 </div>
             </nav>
 
-            <div className="max-w-6xl mx-auto px-6 py-8">
-                <h1 className="text-2xl font-bold text-gray-900 mb-1">Doctor Dashboard</h1>
-                <p className="text-gray-500 mb-6">{user?.specialization || 'General Practitioner'}</p>
+            <div className="max-w-6xl mx-auto px-3 sm:px-6 py-6 sm:py-8">
+                {/* Header & Doctor Info */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+                    <div>
+                        <div className="flex items-center gap-2.5 mb-1">
+                            <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">Doctor Dashboard</h1>
+                            <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> Active
+                            </span>
+                        </div>
+                        <p className="text-sm text-gray-500">
+                            {user?.specialization || 'General Practitioner'}
+                            {affiliations.filter(a => a.status === 'APPROVED').length > 0 && (
+                                <span className="text-teal-600 font-medium"> · {affiliations.filter(a => a.status === 'APPROVED').map(a => a.hospital_name).join(', ')}</span>
+                            )}
+                        </p>
+                    </div>
 
-                {/* Doctor ID Card */}
-                {user?.unique_id && (
-                    <details className="bg-gradient-to-r from-teal-500 to-emerald-600 rounded-2xl p-6 text-white mb-8">
-                        <summary className="cursor-pointer flex items-center gap-2 font-semibold">
-                            <CreditCard className="w-5 h-5" /> My Doctor ID Card
-                        </summary>
-                        <div className="flex flex-col md:flex-row items-center gap-6 mt-4">
-                            <div className="bg-white p-3 rounded-xl">
-                                <QRCodeSVG value={`MEDLEDGER|DOC|${user.unique_id}|${user.name}`} size={120} />
-                            </div>
-                            <div className="text-center md:text-left flex-1">
-                                <p className="text-teal-100 text-sm font-medium">Doctor ID</p>
-                                <p className="text-3xl font-bold tracking-wider mb-2">{user.unique_id}</p>
-                                <p className="text-teal-100">{drName(user.name)} · {user.specialization || 'General Practitioner'}</p>
-                                {affiliations.filter(a => a.status === 'APPROVED').length > 0 && (
-                                    <p className="text-teal-200 text-sm mt-1">
-                                        {affiliations.filter(a => a.status === 'APPROVED').map(a => a.hospital_name).join(' · ')}
-                                    </p>
-                                )}
-                                <button
-                                    onClick={() => downloadIdCard({
-                                        name: drName(user.name),
-                                        roleLabel: 'Doctor',
-                                        uniqueId: user.unique_id!,
-                                        subtitle: user.specialization || 'General Practitioner',
-                                        qrData: `MEDLEDGER|DOC|${user.unique_id}|${user.name}`,
-                                        filename: user.unique_id!,
-                                    })}
-                                    className="mt-3 flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-xl text-sm font-medium transition-colors"
-                                >
-                                    <Download className="w-4 h-4" /> Download ID Card
-                                </button>
+                    {/* Quick Stats Pill on header */}
+                    {hasAccess && (
+                        <div className="flex items-center gap-2 self-start sm:self-auto bg-white/80 backdrop-blur-sm border border-teal-100 rounded-2xl p-1.5 px-3.5 shadow-xs">
+                            <div className="flex items-center gap-2.5 text-xs font-medium text-gray-600">
+                                <span className="flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-lg bg-teal-50 text-teal-700 font-bold">
+                                    {activePatients.filter(p => !p.expires_at || getTimeRemaining(p.expires_at) !== 'Expired').length}
+                                </span>
+                                <span>Active Patients</span>
                             </div>
                         </div>
-                    </details>
+                    )}
+                </div>
+
+                {/* Doctor ID Card (Collapsible, Modern Glassmorphic) */}
+                {user?.unique_id && (
+                    <div className="bg-gradient-to-r from-teal-600 via-teal-500 to-emerald-600 rounded-2xl sm:rounded-3xl p-4 sm:p-6 text-white mb-6 sm:mb-8 shadow-lg shadow-teal-600/10 border border-teal-400/20 relative overflow-hidden transition-all duration-300">
+                        {/* Background glow effects */}
+                        <div className="absolute -right-16 -top-16 w-52 h-52 bg-white/10 rounded-full blur-2xl pointer-events-none" />
+                        <div className="absolute -left-16 -bottom-16 w-52 h-52 bg-emerald-400/10 rounded-full blur-2xl pointer-events-none" />
+
+                        <div 
+                            onClick={() => setShowIdCard(!showIdCard)}
+                            className="cursor-pointer flex items-center justify-between font-semibold select-none group"
+                        >
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-xl sm:rounded-2xl bg-white/15 backdrop-blur-md flex items-center justify-center border border-white/20 group-hover:scale-105 transition-transform shrink-0">
+                                    <CreditCard className="w-5 h-5 text-teal-100" />
+                                </div>
+                                <div className="min-w-0">
+                                    <span className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                                        My Doctor ID Card
+                                        <span className="text-[10px] font-semibold bg-white/20 px-2 py-0.5 rounded-full text-teal-100 border border-white/20">Official</span>
+                                    </span>
+                                    <p className="text-xs text-teal-100/90 font-normal mt-0.5 truncate">
+                                        {showIdCard ? 'Click to hide credential card' : 'Click to view & download your QR health credential'}
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center group-hover:bg-white/20 transition-colors shrink-0 ml-2">
+                                {showIdCard ? <ChevronUp className="w-4 h-4 text-white" /> : <ChevronDown className="w-4 h-4 text-white" />}
+                            </div>
+                        </div>
+
+                        {showIdCard && (
+                            <div className="flex flex-col sm:flex-row items-center gap-5 sm:gap-6 mt-5 pt-5 border-t border-white/15">
+                                <div className="bg-white p-3 rounded-2xl shadow-md shrink-0 border-2 border-teal-100">
+                                    <QRCodeSVG value={`MEDLEDGER|DOC|${user.unique_id}|${user.name}`} size={120} />
+                                </div>
+                                <div className="text-center sm:text-left flex-1 min-w-0">
+                                    <p className="text-teal-100 text-xs font-semibold tracking-wider uppercase mb-0.5">Doctor ID</p>
+                                    <p className="text-2xl sm:text-3xl font-extrabold tracking-wider mb-1 font-mono">{user.unique_id}</p>
+                                    <p className="text-teal-50 text-sm sm:text-base font-semibold">{drName(user.name)} · <span className="text-teal-200 font-normal">{user.specialization || 'General Practitioner'}</span></p>
+                                    {affiliations.filter(a => a.status === 'APPROVED').length > 0 && (
+                                        <p className="text-teal-200 text-xs sm:text-sm mt-1">
+                                            {affiliations.filter(a => a.status === 'APPROVED').map(a => a.hospital_name).join(' · ')}
+                                        </p>
+                                    )}
+                                    <div className="mt-3.5 flex justify-center sm:justify-start">
+                                        <button
+                                            onClick={() => downloadIdCard({
+                                                name: drName(user.name),
+                                                roleLabel: 'Doctor',
+                                                uniqueId: user.unique_id!,
+                                                subtitle: user.specialization || 'General Practitioner',
+                                                qrData: `MEDLEDGER|DOC|${user.unique_id}|${user.name}`,
+                                                filename: user.unique_id!,
+                                            })}
+                                            className="flex items-center gap-2 px-4 py-2 bg-white text-teal-800 hover:bg-teal-50 rounded-xl text-sm font-semibold transition-all shadow-sm active:scale-95 cursor-pointer"
+                                        >
+                                            <Download className="w-4 h-4 text-teal-600" /> Download ID Card
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
                 )}
 
                 {/* LOCKED STATE: No access yet */}
@@ -536,33 +724,35 @@ export default function DoctorDashboard() {
                 {/* UNLOCKED: Full dashboard */}
                 {hasAccess && (
                     <>
-                        {/* Tabs */}
-                        <div className="flex gap-1 bg-white rounded-xl p-1 border border-teal-100 mb-6 w-fit">
-                            {([
-                                { key: 'active', label: 'Active Patients', icon: <Users className="w-4 h-4" /> },
-                                { key: 'history', label: 'Patient History', icon: <FileText className="w-4 h-4" /> },
-                                { key: 'lookup', label: 'Patient Lookup', icon: <Search className="w-4 h-4" /> },
-                                { key: 'register', label: 'Register Patient', icon: <Plus className="w-4 h-4" /> },
-                                { key: 'ai', label: 'AI Assistant', icon: <Brain className="w-4 h-4" /> },
-                            ] as const).map((t) => (
-                                <button key={t.key} onClick={() => { setTab(t.key); setSearchTerm(''); }}
-                                    className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${tab === t.key ? 'bg-teal-50 text-teal-700' : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'}`}>
-                                    {t.icon} {t.label}
+                        {/* Tabs Bar (Mobile Responsive & Scrollable) */}
+                        <div className="w-full max-w-full overflow-x-auto no-scrollbar pb-1 mb-6">
+                            <div className="inline-flex items-center gap-1.5 bg-white/90 backdrop-blur-sm rounded-2xl p-1.5 border border-teal-100 shadow-xs">
+                                {([
+                                    { key: 'active', label: 'Active Patients', icon: <Users className="w-4 h-4" /> },
+                                    { key: 'history', label: 'Patient History', icon: <FileText className="w-4 h-4" /> },
+                                    { key: 'lookup', label: 'Patient Lookup', icon: <Search className="w-4 h-4" /> },
+                                    { key: 'register', label: 'Register Patient', icon: <Plus className="w-4 h-4" /> },
+                                    { key: 'ai', label: 'AI Assistant', icon: <Brain className="w-4 h-4" /> },
+                                ] as const).map((t) => (
+                                    <button key={t.key} onClick={() => { setTab(t.key); setSearchTerm(''); }}
+                                        className={`flex items-center gap-2 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${tab === t.key ? 'bg-gradient-to-r from-teal-500 to-emerald-600 text-white shadow-sm shadow-teal-500/30' : 'text-gray-600 hover:text-gray-900 hover:bg-teal-50/60'}`}>
+                                        {t.icon} <span>{t.label}</span>
+                                    </button>
+                                ))}
+                                {/* Blocked Diabetes Analysis Button */}
+                                <button
+                                    type="button"
+                                    disabled
+                                    title="Diabetes Analysis — Currently Blocked (Feature in Development)"
+                                    className="flex items-center gap-2 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-medium text-gray-400 bg-gray-50 border border-dashed border-gray-200 cursor-not-allowed select-none whitespace-nowrap opacity-85"
+                                >
+                                    <Activity className="w-4 h-4 text-gray-400" />
+                                    <span>Diabetes Analysis</span>
+                                    <span className="inline-flex items-center gap-1 text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200/70">
+                                        <Lock className="w-2.5 h-2.5" /> Blocked
+                                    </span>
                                 </button>
-                            ))}
-                            {/* Blocked Diabetes Analysis Button */}
-                            <button
-                                type="button"
-                                disabled
-                                title="Diabetes Analysis — Currently Blocked (Feature in Development)"
-                                className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-gray-400 bg-gray-50/80 border border-dashed border-gray-200 cursor-not-allowed select-none transition-all"
-                            >
-                                <Activity className="w-4 h-4 text-gray-400" />
-                                <span>Diabetes Analysis</span>
-                                <span className="inline-flex items-center gap-1 text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200/70">
-                                    <Lock className="w-2.5 h-2.5" /> Blocked
-                                </span>
-                            </button>
+                            </div>
                         </div>
 
                         {/* Active Patients Tab */}
@@ -587,18 +777,38 @@ export default function DoctorDashboard() {
                                             .filter(p => !p.expires_at || getTimeRemaining(p.expires_at) !== 'Expired')
                                             .filter(p => p.patient_name.toLowerCase().includes(searchTerm.toLowerCase()) || p.patient_health_id.toLowerCase().includes(searchTerm.toLowerCase()))
                                             .map((p) => (
-                                                <button key={p.consent_id} onClick={() => loadTimeline(p.patient_id)}
-                                                    className={`w-full text-left p-4 rounded-xl border transition-all ${selectedPatient === p.patient_id ? 'border-teal-500 bg-teal-50' : 'border-gray-200 bg-white hover:border-teal-200'}`}>
+                                                <div
+                                                    key={p.consent_id}
+                                                    role="button"
+                                                    tabIndex={0}
+                                                    onClick={() => loadTimeline(p.patient_id)}
+                                                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') loadTimeline(p.patient_id); }}
+                                                    className={`w-full text-left p-4 rounded-xl border transition-all cursor-pointer ${selectedPatient === p.patient_id ? 'border-teal-500 bg-teal-50 shadow-xs' : 'border-gray-200 bg-white hover:border-teal-200'}`}
+                                                >
                                                     <div className="flex items-center justify-between">
                                                         <p className="font-semibold text-gray-900">{p.patient_name}</p>
                                                         {p.expires_at && (
-                                                            <span className={`text-xs font-medium ${getTimeRemaining(p.expires_at) === 'Expired' ? 'text-red-500' : 'text-amber-600'}`}>
+                                                            <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${getTimeRemaining(p.expires_at) === 'Expired' ? 'bg-red-50 text-red-600 border border-red-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
                                                                 ⏱ {getTimeRemaining(p.expires_at)}
                                                             </span>
                                                         )}
                                                     </div>
-                                                    <p className="text-xs text-gray-400">{p.patient_health_id}</p>
-                                                </button>
+                                                    <div className="flex items-center justify-between mt-2 pt-2 border-t border-gray-100">
+                                                        <p className="text-xs text-gray-500 font-mono">{p.patient_health_id}</p>
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                releaseConsent(p.patient_id, p.patient_name);
+                                                            }}
+                                                            title="Conclude consultation and release permissions before timer expires"
+                                                            className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors flex items-center gap-1 cursor-pointer active:scale-95"
+                                                        >
+                                                            <Lock className="w-3 h-3 text-rose-600" />
+                                                            <span>End Access</span>
+                                                        </button>
+                                                    </div>
+                                                </div>
                                             ))}
                                         {activePatients
                                             .filter(p => !p.expires_at || getTimeRemaining(p.expires_at) !== 'Expired')
@@ -613,13 +823,33 @@ export default function DoctorDashboard() {
                                 <div className="md:col-span-2">
                                     {patientTimeline ? (
                                         <>
-                                            <div className="bg-white rounded-2xl border border-teal-100 p-5 mb-4">
-                                                <h3 className="font-bold text-gray-900 text-lg">{(patientTimeline.patient as Record<string, unknown>).name as string}</h3>
-                                                <p className="text-sm text-gray-500">{(patientTimeline.patient as Record<string, unknown>).health_id as string} · {(patientTimeline.patient as Record<string, unknown>).gender as string} · {(patientTimeline.patient as Record<string, unknown>).blood_group as string}</p>
+                                            <div className="bg-white rounded-2xl border border-teal-100 p-5 mb-4 shadow-xs">
+                                                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                                                    <div>
+                                                        <div className="flex items-center gap-2">
+                                                            <h3 className="font-bold text-gray-900 text-lg">{(patientTimeline.patient as Record<string, unknown>).name as string}</h3>
+                                                            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                                Active Consultation
+                                                            </span>
+                                                        </div>
+                                                        <p className="text-sm text-gray-500 mt-0.5">
+                                                            {(patientTimeline.patient as Record<string, unknown>).health_id as string} · {(patientTimeline.patient as Record<string, unknown>).gender as string} · {(patientTimeline.patient as Record<string, unknown>).blood_group as string}
+                                                        </p>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => releaseConsent(selectedPatient!, (patientTimeline.patient as Record<string, unknown>).name as string)}
+                                                        className="self-start sm:self-auto px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                                                        title="Conclude consultation and release permissions before time expires"
+                                                    >
+                                                        <Lock className="w-4 h-4 text-rose-600" />
+                                                        <span>End Access Early</span>
+                                                    </button>
+                                                </div>
                                                 {((patientTimeline.patient as Record<string, unknown>).allergies as string[])?.length > 0 && (
-                                                    <div className="flex items-center gap-1 mt-2 text-amber-600">
-                                                        <AlertTriangle className="w-4 h-4" />
-                                                        <span className="text-sm font-medium">Allergies: {((patientTimeline.patient as Record<string, unknown>).allergies as string[]).join(', ')}</span>
+                                                    <div className="flex items-center gap-1.5 mt-3 text-amber-700 bg-amber-50/80 px-3 py-1.5 rounded-xl border border-amber-200/80 text-xs sm:text-sm">
+                                                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                                                        <span className="font-medium">Allergies: {((patientTimeline.patient as Record<string, unknown>).allergies as string[]).join(', ')}</span>
                                                     </div>
                                                 )}
                                             </div>
@@ -630,10 +860,10 @@ export default function DoctorDashboard() {
                                                     <Plus className="w-5 h-5" /> Add New Record
                                                 </summary>
                                                 <form onSubmit={addRecord} className="mt-4 space-y-4">
-                                                    <div className="grid grid-cols-2 gap-4">
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
                                                         <div>
                                                             <label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
-                                                            <select required className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
+                                                            <select required className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none text-sm"
                                                                 value={recForm.type} onChange={e => setRecForm({ ...recForm, type: e.target.value })}>
                                                                 <option value="DIAGNOSIS">Diagnosis</option>
                                                                 <option value="PRESCRIPTION">Prescription</option>
@@ -643,25 +873,25 @@ export default function DoctorDashboard() {
                                                         </div>
                                                         <div>
                                                             <label className="block text-sm font-medium text-gray-700 mb-1">Date</label>
-                                                            <input type="date" required className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
+                                                            <input type="date" required className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none text-sm"
                                                                 value={recForm.record_date} onChange={e => setRecForm({ ...recForm, record_date: e.target.value })} />
                                                         </div>
                                                     </div>
                                                     <div>
                                                         <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
-                                                        <input type="text" required placeholder="e.g. Annual Checkup" className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
+                                                        <input type="text" required placeholder="e.g. Annual Checkup" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none text-sm"
                                                             value={recForm.title} onChange={e => setRecForm({ ...recForm, title: e.target.value })} />
                                                     </div>
                                                     <div>
                                                         <label className="block text-sm font-medium text-gray-700 mb-1">Description / Notes</label>
-                                                        <textarea required rows={3} placeholder="Detailed medical notes" className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
+                                                        <textarea required rows={3} placeholder="Detailed medical notes" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none text-sm"
                                                             value={recForm.description} onChange={e => setRecForm({ ...recForm, description: e.target.value })} />
                                                     </div>
 
                                                     {/* File Upload UI */}
                                                     <div>
                                                         <label className="block text-sm font-medium text-gray-700 mb-1">Attachments (Optional)</label>
-                                                        <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:bg-gray-50 transition-colors">
+                                                        <div className="border-2 border-dashed border-gray-300 rounded-xl p-4 sm:p-6 text-center hover:bg-gray-50 transition-colors">
                                                             <div className="flex flex-col items-center justify-center">
                                                                 <Camera className="w-8 h-8 text-gray-400 mb-2" />
                                                                 <p className="text-sm text-gray-600 mb-1">Upload reports, X-rays, or prescriptions</p>
@@ -669,16 +899,16 @@ export default function DoctorDashboard() {
                                                                 {recordFile ? (
                                                                     <div className="flex flex-col items-center gap-2">
                                                                         <span className="text-sm font-medium text-teal-800 bg-teal-50 px-3 py-1 rounded-md">{recordFile.name}</span>
-                                                                        <button type="button" onClick={(e) => { e.preventDefault(); setRecordFile(null); }} className="text-red-500 hover:text-red-700 text-sm font-semibold">Remove File</button>
+                                                                        <button type="button" onClick={(e) => { e.preventDefault(); setRecordFile(null); }} className="text-red-500 hover:text-red-700 text-sm font-semibold cursor-pointer">Remove File</button>
                                                                     </div>
                                                                 ) : (
-                                                                    <div className="flex gap-3 mt-2">
+                                                                    <div className="flex flex-wrap justify-center gap-3 mt-2">
                                                                         <input type="file" id="record-active-file" className="hidden" accept="image/*,.pdf" onChange={(e) => { if (e.target.files?.[0]) setRecordFile(e.target.files[0]); }} />
-                                                                        <label htmlFor="record-active-file" className="px-4 py-2 bg-white border border-gray-300 rounded-xl text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50">
+                                                                        <label htmlFor="record-active-file" className="px-4 py-2 bg-white border border-gray-300 rounded-xl text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50 shadow-xs">
                                                                             Upload File
                                                                         </label>
                                                                         <input type="file" id="record-active-photo" className="hidden" accept="image/*" capture="environment" onChange={(e) => { if (e.target.files?.[0]) setRecordFile(e.target.files[0]); }} />
-                                                                        <label htmlFor="record-active-photo" className="px-4 py-2 bg-teal-50 border border-teal-200 rounded-xl text-sm font-medium text-teal-700 cursor-pointer hover:bg-teal-100">
+                                                                        <label htmlFor="record-active-photo" className="px-4 py-2 bg-teal-50 border border-teal-200 rounded-xl text-sm font-medium text-teal-700 cursor-pointer hover:bg-teal-100 shadow-xs">
                                                                             Take Photo
                                                                         </label>
                                                                     </div>
@@ -690,19 +920,21 @@ export default function DoctorDashboard() {
                                                     <div>
                                                         <label className="block text-sm font-medium text-gray-700 mb-2">Prescribed Medicines</label>
                                                         {recForm.medicines.map((m, i) => (
-                                                            <div key={i} className="flex gap-2 mb-2">
-                                                                <input type="text" placeholder="Medicine Name" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-1/3"
+                                                            <div key={i} className="flex flex-col sm:flex-row gap-2 mb-2 p-2 sm:p-0 bg-gray-50/70 sm:bg-transparent rounded-xl border border-gray-100 sm:border-0">
+                                                                <input type="text" placeholder="Medicine Name" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-full sm:w-1/3 bg-white"
                                                                     value={m.name} onChange={e => { const nm = [...recForm.medicines]; nm[i].name = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
-                                                                <input type="text" placeholder="Dosage (e.g. 500mg)" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-1/3"
+                                                                <input type="text" placeholder="Dosage (e.g. 500mg)" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-full sm:w-1/3 bg-white"
                                                                     value={m.dosage} onChange={e => { const nm = [...recForm.medicines]; nm[i].dosage = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
-                                                                <input type="text" placeholder="Duration (e.g. 5 days)" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-1/3"
-                                                                    value={m.duration} onChange={e => { const nm = [...recForm.medicines]; nm[i].duration = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
-                                                                {i > 0 && <button type="button" onClick={() => { const nm = recForm.medicines.filter((_, idx) => idx !== i); setRecForm({ ...recForm, medicines: nm }); }} className="text-red-500 p-2">✕</button>}
+                                                                <div className="flex gap-2 w-full sm:w-1/3">
+                                                                    <input type="text" placeholder="Duration (e.g. 5 days)" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none bg-white"
+                                                                        value={m.duration} onChange={e => { const nm = [...recForm.medicines]; nm[i].duration = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
+                                                                    {i > 0 && <button type="button" onClick={() => { const nm = recForm.medicines.filter((_, idx) => idx !== i); setRecForm({ ...recForm, medicines: nm }); }} className="text-red-500 hover:text-red-700 p-2 font-bold cursor-pointer">✕</button>}
+                                                                </div>
                                                             </div>
                                                         ))}
-                                                        <button type="button" onClick={() => setRecForm({ ...recForm, medicines: [...recForm.medicines, { name: '', dosage: '', duration: '' }] })} className="text-sm text-teal-600 font-medium hover:underline">+ Add Medicine</button>
+                                                        <button type="button" onClick={() => setRecForm({ ...recForm, medicines: [...recForm.medicines, { name: '', dosage: '', duration: '' }] })} className="text-sm text-teal-600 font-medium hover:underline cursor-pointer">+ Add Medicine</button>
                                                     </div>
-                                                    <button type="submit" className="w-full bg-teal-600 text-white font-bold py-3 rounded-xl hover:bg-teal-700 transition">Save Medical Record</button>
+                                                    <button type="submit" className="w-full bg-gradient-to-r from-teal-600 to-emerald-600 text-white font-bold py-3 rounded-xl hover:shadow-md hover:shadow-teal-600/20 transition cursor-pointer">Save Medical Record</button>
                                                 </form>
                                             </details>
 
@@ -763,241 +995,202 @@ export default function DoctorDashboard() {
 
                         {/* Patient History Tab */}
                         {tab === 'history' && (
-                            <div className="grid md:grid-cols-3 gap-4">
-                                <div className="space-y-3 col-span-1">
+                            <div className="space-y-6">
+                                {/* Top Controls & Overview */}
+                                <div className="bg-white rounded-2xl border border-teal-100 p-5 sm:p-6 shadow-xs">
+                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+                                        <div>
+                                            <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                                                <FileText className="w-5 h-5 text-teal-600" />
+                                                Patient History
+                                            </h3>
+                                            <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                                                Patients previously consulted and treated by you.
+                                            </p>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <span className="px-3 py-1.5 rounded-xl bg-teal-50 text-teal-700 font-semibold text-xs border border-teal-200/80">
+                                                {myPatients.length} Past Patients
+                                            </span>
+                                            {myPatients.filter(p => p.has_active_consent && (!p.expires_at || getTimeRemaining(p.expires_at) !== 'Expired')).length > 0 && (
+                                                <span className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 font-semibold text-xs border border-emerald-200/80 flex items-center gap-1.5">
+                                                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                                                    {myPatients.filter(p => p.has_active_consent && (!p.expires_at || getTimeRemaining(p.expires_at) !== 'Expired')).length} Active Now
+                                                </span>
+                                            )}
+                                        </div>
+                                    </div>
+
                                     {/* Search Bar */}
                                     <div className="relative">
                                         <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                                         <input
                                             type="text"
-                                            placeholder="Search by Name or Health ID..."
+                                            placeholder="Search your past patients by Name or Health ID..."
                                             value={searchTerm}
                                             onChange={(e) => setSearchTerm(e.target.value)}
-                                            className="w-full pl-9 pr-4 py-2 bg-white border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                            className="w-full pl-9 pr-4 py-2.5 bg-gray-50/70 border border-gray-200 rounded-xl text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition-all"
                                         />
                                     </div>
+                                </div>
 
-                                    {/* Patient List */}
-                                    <div className="space-y-2">
-                                        {myPatients.filter(p => p.patient_name.toLowerCase().includes(searchTerm.toLowerCase()) || p.patient_health_id.toLowerCase().includes(searchTerm.toLowerCase())).length > 0 ? (
-                                            myPatients.filter(p => p.patient_name.toLowerCase().includes(searchTerm.toLowerCase()) || p.patient_health_id.toLowerCase().includes(searchTerm.toLowerCase())).map((p) => {
-                                                const isExpired = p.has_active_consent && p.expires_at && getTimeRemaining(p.expires_at) === 'Expired';
-                                                const canAccess = p.has_active_consent && (!p.expires_at || !isExpired);
-                                                return (
-                                                    <div key={p.patient_id}
-                                                        onClick={() => canAccess && loadTimeline(p.patient_id)}
-                                                        className={`w-full text-left p-4 rounded-xl border transition-all ${canAccess ? 'cursor-pointer hover:border-teal-200' : ''} ${selectedPatient === p.patient_id ? 'border-teal-500 bg-teal-50' : 'border-gray-200 bg-white'} ${!canAccess ? 'opacity-80' : ''}`}>
-                                                        <div className="flex items-center justify-between">
-                                                            <p className="font-semibold text-gray-900">{p.patient_name}</p>
-                                                            {canAccess ? (
-                                                                <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">
-                                                                    ⏱ {getTimeRemaining(p.expires_at)}
+                                {/* Patient Cards Grid */}
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                    {myPatients
+                                        .filter(p => !searchTerm || p.patient_name.toLowerCase().includes(searchTerm.toLowerCase()) || p.patient_health_id.toLowerCase().includes(searchTerm.toLowerCase()))
+                                        .map((p) => {
+                                            const timeRem = p.expires_at ? getTimeRemaining(p.expires_at) : null;
+                                            const isAccessActive = p.has_active_consent && timeRem !== 'Expired';
+                                            const isPending = p.is_pending || pendingRequests.has(p.patient_id);
+
+                                            return (
+                                                <div
+                                                    key={p.patient_id}
+                                                    className="bg-white rounded-2xl border border-teal-100 p-5 shadow-xs hover:border-teal-300 hover:shadow-md transition-all flex flex-col justify-between"
+                                                >
+                                                    <div>
+                                                        {/* Patient Header */}
+                                                        <div className="flex items-start justify-between gap-3 mb-3">
+                                                            <div className="flex items-center gap-3">
+                                                                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-500 to-emerald-600 text-white font-bold flex items-center justify-center shrink-0 shadow-xs text-sm">
+                                                                    {p.patient_name.charAt(0).toUpperCase()}
+                                                                </div>
+                                                                <div>
+                                                                    <h4 className="font-bold text-gray-900 text-base leading-tight">{p.patient_name}</h4>
+                                                                    <p className="text-xs font-mono text-gray-400 mt-0.5">{p.patient_health_id}</p>
+                                                                </div>
+                                                            </div>
+                                                            {p.is_saved && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => removePatientFromHistory(p.patient_id)}
+                                                                    title="Remove from history"
+                                                                    className="text-gray-300 hover:text-red-500 p-1 rounded-lg hover:bg-red-50 transition-colors cursor-pointer shrink-0"
+                                                                >
+                                                                    <Trash2 className="w-4 h-4" />
+                                                                </button>
+                                                            )}
+                                                        </div>
+
+                                                        {/* Status & Visit Info (NO record count) */}
+                                                        <div className="flex items-center justify-between py-2 px-3 bg-gray-50 rounded-xl text-xs text-gray-600 my-3 border border-gray-100">
+                                                            <div className="flex items-center gap-1.5">
+                                                                <Clock className="w-3.5 h-3.5 text-gray-400" />
+                                                                <span>Last Visited:</span>
+                                                                <span className="font-semibold text-gray-800">
+                                                                    {formatVisitDate(p.last_visit)}
                                                                 </span>
-                                                            ) : pendingRequests.has(p.patient_id) || (p as any).is_pending ? (
-                                                                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                                                                    <span className="text-xs px-3 py-1 bg-blue-100 text-blue-700 font-medium rounded-lg">
-                                                                        Pending request...
-                                                                    </span>
-                                                                    <button
-                                                                        onClick={() => cancelConsent(p.patient_id)}
-                                                                        className="text-xs px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 font-medium rounded-lg transition-colors cursor-pointer border border-red-100"
-                                                                    >
-                                                                        Cancel
-                                                                    </button>
-                                                                </div>
+                                                            </div>
+                                                            {isAccessActive ? (
+                                                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
+                                                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                                                    ⏱ {timeRem || 'Active'}
+                                                                </span>
+                                                            ) : isPending ? (
+                                                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">
+                                                                    Pending
+                                                                </span>
                                                             ) : (
-                                                                <div className="flex flex-col sm:flex-row items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                                                                    <select
-                                                                        className="text-xs px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg outline-none text-gray-700 focus:border-teal-500"
-                                                                        value={consentDuration}
-                                                                        onChange={(e) => setConsentDuration(Number(e.target.value))}
-                                                                    >
-                                                                        <option value={15}>15 min</option>
-                                                                        <option value={30}>30 min</option>
-                                                                        <option value={45}>45 min</option>
-                                                                        <option value={60}>1 hour</option>
-                                                                    </select>
-                                                                    <button
-                                                                        onClick={() => requestConsent(p.patient_id)}
-                                                                        className="w-full sm:w-auto px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium rounded-xl transition-colors shadow-sm shadow-teal-200"
-                                                                    >
-                                                                        Request Access
-                                                                    </button>
-                                                                </div>
+                                                                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-gray-200/80 text-gray-600">
+                                                                    Past Patient
+                                                                </span>
                                                             )}
                                                         </div>
-                                                        <p className="text-xs text-gray-400">{p.patient_health_id}</p>
-                                                        <p className="text-xs text-gray-400 mt-1">{p.record_count} records · Last: {new Date(p.last_visit).toLocaleDateString()}</p>
                                                     </div>
-                                                );
-                                            })
-                                        ) : (
-                                            <p className="text-gray-400 text-sm py-4 text-center">No historical patients found.</p>
-                                        )}
-                                    </div>
+
+                                                    {/* Actions Row */}
+                                                    <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-2 flex-wrap">
+                                                        {isAccessActive ? (
+                                                            <div className="flex items-center gap-2 w-full">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setTab('active');
+                                                                        loadTimeline(p.patient_id);
+                                                                    }}
+                                                                    className="flex-1 px-3 py-2 bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white rounded-xl text-xs font-semibold transition-all shadow-xs active:scale-95 cursor-pointer text-center"
+                                                                >
+                                                                    View Timeline
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => releaseConsent(p.patient_id, p.patient_name)}
+                                                                    title="End session early and release permissions with confirmation"
+                                                                    className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold transition-all flex items-center gap-1 cursor-pointer active:scale-95"
+                                                                >
+                                                                    <Lock className="w-3.5 h-3.5 text-rose-600" />
+                                                                    <span>End Access</span>
+                                                                </button>
+                                                            </div>
+                                                        ) : isPending ? (
+                                                            <div className="flex items-center justify-between w-full">
+                                                                <span className="text-xs px-2.5 py-1 bg-blue-50 text-blue-700 font-medium rounded-lg border border-blue-200">
+                                                                    Access requested...
+                                                                </span>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => cancelConsent(p.patient_id)}
+                                                                    className="text-xs px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 font-medium rounded-lg border border-red-200 transition-colors cursor-pointer"
+                                                                >
+                                                                    Cancel
+                                                                </button>
+                                                            </div>
+                                                        ) : (
+                                                            <div className="flex items-center gap-2 w-full">
+                                                                <select
+                                                                    className="text-xs px-2 py-1.5 bg-gray-50 border border-gray-200 rounded-xl outline-none text-gray-700 focus:border-teal-500"
+                                                                    value={consentDuration}
+                                                                    onChange={(e) => setConsentDuration(Number(e.target.value))}
+                                                                >
+                                                                    <option value={15}>15 min</option>
+                                                                    <option value={30}>30 min</option>
+                                                                    <option value={45}>45 min</option>
+                                                                    <option value={60}>1 hour</option>
+                                                                </select>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => requestConsent(p.patient_id)}
+                                                                    className="flex-1 px-3 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 rounded-xl text-xs font-semibold transition-all cursor-pointer text-center"
+                                                                >
+                                                                    Request Access
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
                                 </div>
 
-                                {/* Timeline */}
-                                <div className="md:col-span-2">
-                                    {patientTimeline ? (
-                                        <>
-                                            <div className="bg-white rounded-2xl border border-teal-100 p-5 mb-4">
-                                                <h3 className="font-bold text-gray-900 text-lg">{(patientTimeline.patient as Record<string, unknown>).name as string}</h3>
-                                                <p className="text-sm text-gray-500">{(patientTimeline.patient as Record<string, unknown>).health_id as string} · {(patientTimeline.patient as Record<string, unknown>).gender as string} · {(patientTimeline.patient as Record<string, unknown>).blood_group as string}</p>
-                                                {((patientTimeline.patient as Record<string, unknown>).allergies as string[])?.length > 0 && (
-                                                    <div className="flex items-center gap-1 mt-2 text-amber-600">
-                                                        <AlertTriangle className="w-4 h-4" />
-                                                        <span className="text-sm font-medium">Allergies: {((patientTimeline.patient as Record<string, unknown>).allergies as string[]).join(', ')}</span>
-                                                    </div>
-                                                )}
-                                            </div>
-
-                                            {/* Add Record */}
-                                            <details className="bg-white rounded-2xl border border-teal-100 p-5 mb-4">
-                                                <summary className="cursor-pointer font-semibold text-teal-700 flex items-center gap-2">
-                                                    <Plus className="w-5 h-5" /> Add New Record
-                                                </summary>
-                                                <form onSubmit={addRecord} className="mt-4 space-y-4">
-                                                    <div className="grid grid-cols-2 gap-4">
-                                                        <div>
-                                                            <label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
-                                                            <select required className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
-                                                                value={recForm.type} onChange={e => setRecForm({ ...recForm, type: e.target.value })}>
-                                                                <option value="DIAGNOSIS">Diagnosis</option>
-                                                                <option value="PRESCRIPTION">Prescription</option>
-                                                                <option value="LAB_REPORT">Lab Report</option>
-                                                                <option value="VACCINATION">Vaccination</option>
-                                                            </select>
-                                                        </div>
-                                                        <div>
-                                                            <label className="block text-sm font-medium text-gray-700 mb-1">Date</label>
-                                                            <input type="date" required className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
-                                                                value={recForm.record_date} onChange={e => setRecForm({ ...recForm, record_date: e.target.value })} />
-                                                        </div>
-                                                    </div>
-                                                    <div>
-                                                        <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
-                                                        <input type="text" required placeholder="e.g. Annual Checkup" className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
-                                                            value={recForm.title} onChange={e => setRecForm({ ...recForm, title: e.target.value })} />
-                                                    </div>
-                                                    <div>
-                                                        <label className="block text-sm font-medium text-gray-700 mb-1">Description / Notes</label>
-                                                        <textarea required rows={3} placeholder="Detailed medical notes" className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-teal-500 outline-none"
-                                                            value={recForm.description} onChange={e => setRecForm({ ...recForm, description: e.target.value })} />
-                                                    </div>
-
-                                                    {/* File Upload UI */}
-                                                    <div>
-                                                        <label className="block text-sm font-medium text-gray-700 mb-1">Attachments (Optional)</label>
-                                                        <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:bg-gray-50 transition-colors">
-                                                            <div className="flex flex-col items-center justify-center">
-                                                                <Camera className="w-8 h-8 text-gray-400 mb-2" />
-                                                                <p className="text-sm text-gray-600 mb-1">Upload reports, X-rays, or prescriptions</p>
-                                                                <p className="text-xs text-gray-400 mb-4">PNG, JPG, PDF up to 10MB</p>
-
-                                                                {recordFile ? (
-                                                                    <div className="flex items-center gap-2 bg-teal-50 px-4 py-2 rounded-lg border border-teal-200 z-10 relative">
-                                                                        <span className="text-sm font-medium text-teal-800 truncate max-w-[200px]">{recordFile.name}</span>
-                                                                        <button type="button" onClick={(e) => { e.preventDefault(); setRecordFile(null); }} className="text-red-500 hover:text-red-700 text-sm font-semibold pl-2 border-l border-teal-200">Remove</button>
-                                                                    </div>
-                                                                ) : (
-                                                                    <div className="flex gap-3 z-10 relative">
-                                                                        <input type="file" id="record-history-file" className="hidden" accept="image/*,.pdf" onChange={(e) => { if (e.target.files?.[0]) setRecordFile(e.target.files[0]); }} />
-                                                                        <label htmlFor="record-history-file" className="px-4 py-2 bg-white border border-gray-300 rounded-xl text-sm font-medium text-gray-700 cursor-pointer hover:bg-gray-50 shadow-sm transition-colors">
-                                                                            Upload File
-                                                                        </label>
-
-                                                                        <input type="file" id="record-history-photo" className="hidden" accept="image/*" capture="environment" onChange={(e) => { if (e.target.files?.[0]) setRecordFile(e.target.files[0]); }} />
-                                                                        <label htmlFor="record-history-photo" className="px-4 py-2 bg-teal-50 border border-teal-200 rounded-xl text-sm font-medium text-teal-700 cursor-pointer hover:bg-teal-100 shadow-sm transition-colors">
-                                                                            Take Photo
-                                                                        </label>
-                                                                    </div>
-                                                                )}
-                                                            </div>
-                                                        </div>
-                                                    </div>
-
-                                                    <div>
-                                                        <label className="block text-sm font-medium text-gray-700 mb-2">Prescribed Medicines</label>
-                                                        {recForm.medicines.map((m, i) => (
-                                                            <div key={i} className="flex gap-2 mb-2">
-                                                                <input type="text" placeholder="Medicine Name" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-1/3"
-                                                                    value={m.name} onChange={e => { const nm = [...recForm.medicines]; nm[i].name = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
-                                                                <input type="text" placeholder="Dosage (e.g. 500mg)" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-1/3"
-                                                                    value={m.dosage} onChange={e => { const nm = [...recForm.medicines]; nm[i].dosage = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
-                                                                <input type="text" placeholder="Duration (e.g. 5 days)" className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none w-1/3"
-                                                                    value={m.duration} onChange={e => { const nm = [...recForm.medicines]; nm[i].duration = e.target.value; setRecForm({ ...recForm, medicines: nm }); }} />
-                                                                {i > 0 && <button type="button" onClick={() => { const nm = recForm.medicines.filter((_, idx) => idx !== i); setRecForm({ ...recForm, medicines: nm }); }} className="text-red-500 p-2">✕</button>}
-                                                            </div>
-                                                        ))}
-                                                        <button type="button" onClick={() => setRecForm({ ...recForm, medicines: [...recForm.medicines, { name: '', dosage: '', duration: '' }] })} className="text-sm text-teal-600 font-medium hover:underline">+ Add Medicine</button>
-                                                    </div>
-                                                    <button type="submit" className="w-full bg-teal-600 text-white font-bold py-3 rounded-xl hover:bg-teal-700 transition">Save Medical Record</button>
-                                                </form>
-                                            </details>
-
-                                            {/* Timeline Records */}
-                                            <div className="space-y-4 relative before:absolute before:inset-0 before:ml-5 before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-gradient-to-b before:from-teal-100 before:to-transparent">
-                                                {patientTimeline.records.map((r: Record<string, unknown>) => (
-                                                    <div key={r.id as string} className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group is-active">
-                                                        <div className="flex items-center justify-center w-10 h-10 rounded-full border-4 border-white bg-teal-500 text-white shadow shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2">
-                                                            <FileText className="w-4 h-4" />
-                                                        </div>
-                                                        <div className="w-[calc(100%-4rem)] md:w-[calc(50%-2.5rem)] bg-white p-5 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow">
-                                                            <div className="flex items-center justify-between mb-1">
-                                                                <span className={`text-xs font-semibold px-2.5 py-1 rounded-lg ${recordTypeColors[r.type as string] || 'bg-teal-50 text-teal-700'}`}>{r.type as string}</span>
-                                                                <span className="text-xs text-gray-400">{r.record_date as string}</span>
-                                                            </div>
-                                                            <h4 className="font-semibold text-gray-900">{r.title as string}</h4>
-                                                            {(r.description as string) && <p className="text-sm text-gray-500">{r.description as string}</p>}
-                                                            <p className="text-xs text-gray-400 mt-2">{drName((r.doctor_name as string) || 'Unknown')}{r.hospital_name ? ` · ${r.hospital_name as string}` : ''} · {new Date(r.created_at as string).toLocaleString()}</p>
-                                                            {(r.medicines as { name: string; dosage: string; duration: string }[])?.length > 0 && (
-                                                                <div className="mt-2 text-sm text-gray-600 bg-gray-50 p-3 rounded-xl border border-gray-100">
-                                                                    <p className="font-semibold text-gray-700 mb-1">Prescription:</p>
-                                                                    <ul className="list-disc list-inside space-y-0.5">
-                                                                        {(r.medicines as { name: string; dosage: string; duration: string }[]).map((m, i) => (
-                                                                            <li key={i}>{m.name} — {m.dosage} for {m.duration}</li>
-                                                                        ))}
-                                                                    </ul>
-                                                                </div>
-                                                            )}
-                                                            {(r.attachment_url as string) && (
-                                                                <div className="mt-3">
-                                                                    <p className="font-semibold text-gray-700 text-sm mb-2 flex items-center gap-1"><FileText className="w-4 h-4 text-teal-600" /> Attached File:</p>
-                                                                    {(r.attachment_url as string).toLowerCase().match(/\.(jpeg|jpg|gif|png)$/) != null ? (
-                                                                        <a href={r.attachment_url as string} target="_blank" rel="noreferrer">
-                                                                            <img src={r.attachment_url as string} alt="Medical Attachment" className="max-h-48 rounded-lg border border-gray-200 object-cover hover:opacity-90 transition-opacity" />
-                                                                        </a>
-                                                                    ) : (
-                                                                        <a href={r.attachment_url as string} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 px-4 py-2 bg-teal-50 text-teal-700 rounded-lg text-sm font-medium hover:bg-teal-100 transition-colors border border-teal-200">
-                                                                            <Download className="w-4 h-4" /> Download PDF/Document
-                                                                        </a>
-                                                                    )}
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                            {patientTimeline.records.length === 0 && <p className="text-center text-gray-500 py-12">No records found for this patient.</p>}
-                                        </>
-                                    ) : (
-                                        <div className="h-full flex flex-col items-center justify-center text-gray-400 py-12">
-                                            <FileText className="w-12 h-12 mb-4 opacity-20" />
-                                            <p>Select a patient to view their timeline</p>
+                                {myPatients.length === 0 && (
+                                    <div className="bg-white rounded-2xl border border-teal-100 p-8 text-center max-w-xl mx-auto shadow-xs">
+                                        <div className="w-12 h-12 bg-teal-50 text-teal-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
+                                            <FileText className="w-6 h-6" />
                                         </div>
-                                    )}
-                                </div>
+                                        <h4 className="font-bold text-gray-900 text-lg mb-1">No Past Patients Yet</h4>
+                                        <p className="text-sm text-gray-500 mb-4">
+                                            Patients will appear here once you have consulted with them and recorded clinical notes or prescriptions.
+                                        </p>
+                                        <button
+                                            type="button"
+                                            onClick={() => setTab('lookup')}
+                                            className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-sm font-semibold transition-all cursor-pointer"
+                                        >
+                                            Lookup a Patient
+                                        </button>
+                                    </div>
+                                )}
                             </div>
                         )}
+
                         {/* Lookup Tab */}
                         {tab === 'lookup' && (
-                            <div className="max-w-lg">
-                                <div className="bg-white rounded-2xl border border-teal-100 p-6">
+                            <div className="max-w-2xl">
+                                <div className="bg-white rounded-2xl border border-teal-100 p-6 shadow-xs">
                                     <h3 className="font-semibold text-gray-900 mb-4">Search Patient by Name or Health ID</h3>
                                     <div className="flex gap-2 mb-4">
                                         <input value={healthIdSearch} onChange={(e) => setHealthIdSearch(e.target.value)} placeholder="e.g., Name or MED-0000-0000" className={`${inputClass} flex-1`} />
-                                        <button onClick={lookupPatient} className="px-5 py-2.5 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600">
+                                        <button onClick={lookupPatient} className="px-5 py-2.5 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600 cursor-pointer">
                                             <Search className="w-4 h-4" />
                                         </button>
                                         <button
@@ -1034,7 +1227,7 @@ export default function DoctorDashboard() {
                                                     ).catch(() => setScanning(false));
                                                 }, 100);
                                             }}
-                                            className={`px-4 py-2.5 rounded-xl text-sm font-medium transition-colors ${scanning ? 'bg-red-500 text-white hover:bg-red-600' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
+                                            className={`px-4 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${scanning ? 'bg-red-500 text-white hover:bg-red-600' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
                                             <Camera className="w-4 h-4" />
                                         </button>
                                     </div>
@@ -1051,23 +1244,65 @@ export default function DoctorDashboard() {
                                         <div className="space-y-4">
                                             {lookupResult.map((patient: Record<string, unknown>) => {
                                                 const cStatus = patient.consent_status as string | null;
+                                                const patId = patient.id as string;
+                                                const patName = patient.name as string;
+                                                const isInHistory = myPatients.some(mp => mp.patient_id === patId);
+
                                                 return (
-                                                    <div key={patient.id as string} className="border border-teal-200 rounded-xl p-4 bg-teal-50">
-                                                        <p className="font-semibold text-gray-900">{patient.name as string}</p>
-                                                        <p className="text-sm text-gray-500">{patient.health_id as string} · {patient.gender as string} · {patient.blood_group as string}</p>
+                                                    <div key={patId} className="border border-teal-200 rounded-xl p-4 bg-teal-50/60">
+                                                        <div className="flex items-start justify-between gap-3">
+                                                            <div>
+                                                                <p className="font-semibold text-gray-900 text-base">{patName}</p>
+                                                                <p className="text-sm text-gray-500 font-mono mt-0.5">{patient.health_id as string} · {patient.gender as string} · {patient.blood_group as string}</p>
+                                                            </div>
+                                                            {isInHistory ? (
+                                                                <span className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-teal-100 text-teal-800 font-medium border border-teal-200">
+                                                                    <BookmarkCheck className="w-3.5 h-3.5 text-teal-600" /> In History
+                                                                </span>
+                                                            ) : (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => addPatientToHistory(patId, patName)}
+                                                                    title="Add this patient to your Patient History"
+                                                                    className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-white hover:bg-teal-50 text-teal-700 font-semibold border border-teal-300 transition-colors shadow-xs cursor-pointer active:scale-95"
+                                                                >
+                                                                    <Bookmark className="w-3.5 h-3.5 text-teal-600" /> + Add to History
+                                                                </button>
+                                                            )}
+                                                        </div>
+
                                                         {(patient.allergies as string[])?.length > 0 && (
-                                                            <p className="text-sm text-amber-600 mt-1">⚠️ Allergies: {(patient.allergies as string[]).join(', ')}</p>
+                                                            <p className="text-xs text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200/60 mt-2">
+                                                                ⚠️ Allergies: {(patient.allergies as string[]).join(', ')}
+                                                            </p>
                                                         )}
-                                                        <div className="mt-3 pt-3 border-t border-teal-200 flex items-center justify-between">
+
+                                                        <div className="mt-3 pt-3 border-t border-teal-200/80 flex items-center justify-between">
                                                             {cStatus === 'APPROVED' ? (
-                                                                <span className="text-xs px-2.5 py-1 rounded-lg bg-green-100 text-green-700 font-medium">Access Active</span>
-                                                            ) : cStatus === 'PENDING' || pendingRequests.has(patient.id as string) ? (
+                                                                <div className="flex items-center gap-2 flex-wrap">
+                                                                    <span className="text-xs px-2.5 py-1 rounded-lg bg-green-100 text-green-700 font-semibold">Access Active</span>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => { setTab('active'); loadTimeline(patId); }}
+                                                                        className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                                                                    >
+                                                                        View Timeline
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => releaseConsent(patId, patName)}
+                                                                        className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
+                                                                    >
+                                                                        <Lock className="w-3.5 h-3.5 text-rose-600" /> End Access Early
+                                                                    </button>
+                                                                </div>
+                                                            ) : cStatus === 'PENDING' || pendingRequests.has(patId) ? (
                                                                 <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                                                                     <span className="text-xs px-3 py-1 bg-blue-100 text-blue-700 font-medium rounded-lg">
                                                                         Pending request...
                                                                     </span>
                                                                     <button
-                                                                        onClick={() => cancelConsent(patient.id as string)}
+                                                                        onClick={() => cancelConsent(patId)}
                                                                         className="text-xs px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 font-medium rounded-lg transition-colors cursor-pointer border border-red-100"
                                                                     >
                                                                         Cancel
@@ -1076,8 +1311,8 @@ export default function DoctorDashboard() {
                                                             ) : (
                                                                 <div className="flex gap-2 w-full">
                                                                     <input value={consentPurpose} onChange={(e) => setConsentPurpose(e.target.value)} placeholder="Purpose (e.g., Medical consultation)" className={`${inputClass} !mb-0 flex-1`} />
-                                                                    <button onClick={() => requestConsent(patient.id as string)}
-                                                                        className="px-5 py-2 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600 whitespace-nowrap">Request Access</button>
+                                                                    <button onClick={() => requestConsent(patId)}
+                                                                        className="px-5 py-2 bg-teal-500 text-white rounded-xl text-sm font-medium hover:bg-teal-600 whitespace-nowrap cursor-pointer">Request Access</button>
                                                                 </div>
                                                             )}
                                                         </div>
@@ -1207,7 +1442,7 @@ export default function DoctorDashboard() {
                                     <p className="text-xs text-gray-400 mb-4 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">⚠️ Patient data is anonymized before being sent to AI. Names, IDs, and contact info are never shared.</p>
 
                                     {/* Patient selector + Quick actions row */}
-                                    <div className="flex flex-col sm:flex-row gap-3 mb-4">
+                                    <div className="flex flex-col sm:flex-row gap-3 mb-3">
                                         <select value={aiPatientId} onChange={(e) => { setAiPatientId(e.target.value); setAiMessages([]); }}
                                             className={`${inputClass} flex-1 !mb-0`}>
                                             <option value="">Select a patient...</option>
@@ -1221,19 +1456,39 @@ export default function DoctorDashboard() {
                                                     setAiMessages([{ role: 'ai', content: res.data.summary }]);
                                                 } catch { setAiMessages([{ role: 'ai', content: 'Failed to get summary' }]); }
                                                 finally { setAiLoading(false); }
-                                            }} className="px-4 py-2.5 bg-gradient-to-r from-teal-50 to-emerald-50 text-teal-700 rounded-xl text-sm font-medium hover:from-teal-100 hover:to-emerald-100 border border-teal-200 transition-all whitespace-nowrap">
-                                                📋 Quick Summary
+                                            }} className="px-4 py-2.5 bg-gradient-to-r from-teal-50 to-emerald-50 text-teal-700 rounded-xl text-sm font-semibold hover:from-teal-100 hover:to-emerald-100 border border-teal-200 transition-all whitespace-nowrap cursor-pointer shadow-xs">
+                                                📋 Quick Medical Summary
                                             </button>
                                         )}
                                     </div>
 
+                                    {/* Quick Prompt Suggestion Chips */}
+                                    {aiPatientId && aiMessages.length === 0 && (
+                                        <div className="flex flex-wrap gap-2 mb-4">
+                                            {[
+                                                "Summarize current health profile",
+                                                "Check active medications & dosage",
+                                                "Are there any drug or allergy conflicts?",
+                                            ].map((prompt, idx) => (
+                                                <button
+                                                    key={idx}
+                                                    type="button"
+                                                    onClick={() => { setAiInput(prompt); }}
+                                                    className="text-xs px-3 py-1.5 rounded-full bg-teal-50/80 text-teal-700 hover:bg-teal-100 border border-teal-200/60 transition-all font-medium text-left cursor-pointer"
+                                                >
+                                                    ✨ {prompt}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+
                                     {/* Chat Messages */}
-                                    <div ref={aiChatRef} className="bg-gray-50 rounded-xl p-5 mb-4 h-[500px] overflow-y-auto space-y-4 scroll-smooth">
+                                    <div ref={aiChatRef} className="bg-gray-50/80 rounded-2xl p-4 sm:p-5 mb-4 h-[420px] sm:h-[500px] overflow-y-auto space-y-4 scroll-smooth border border-gray-100">
                                         {aiMessages.length === 0 && (
                                             <div className="h-full flex flex-col items-center justify-center text-gray-400">
                                                 <Brain className="w-12 h-12 mb-3 opacity-20" />
                                                 <p className="text-sm font-medium">No conversation yet</p>
-                                                <p className="text-xs mt-1">Select a patient and ask questions about their medical profile</p>
+                                                <p className="text-xs mt-1 text-center">Select an active patient to review clinical history and ask questions</p>
                                             </div>
                                         )}
                                         {aiMessages.map((m, i) => (
@@ -1286,6 +1541,7 @@ export default function DoctorDashboard() {
                 )}
             </div>
             <LogoutModal isOpen={showLogoutModal} onClose={() => setShowLogoutModal(false)} onConfirm={logout} />
-        </div >
+            <LiveToast toast={liveToast} onClose={() => setLiveToast(null)} />
+        </div>
     );
 }

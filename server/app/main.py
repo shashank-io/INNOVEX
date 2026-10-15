@@ -49,6 +49,10 @@ app.include_router(verification.router)
 app.include_router(doctor.router)
 
 
+from fastapi import WebSocket, WebSocketDisconnect
+from app.services.websocket_manager import ws_manager
+
+
 @app.get("/")
 async def root():
     return {
@@ -62,3 +66,18 @@ async def root():
 @app.get("/health")
 async def health():
     return {"status": "healthy"}
+
+
+@app.websocket("/ws/{user_id}")
+async def websocket_endpoint(websocket: WebSocket, user_id: str):
+    """Push-based real-time socket for patient and doctor instant UI synchronization."""
+    await ws_manager.connect(user_id, websocket)
+    try:
+        while True:
+            # Receive client ping or heartbeat message to maintain socket
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        ws_manager.disconnect(user_id, websocket)
+    except Exception:
+        ws_manager.disconnect(user_id, websocket)
+

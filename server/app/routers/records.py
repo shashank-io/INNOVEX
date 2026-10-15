@@ -68,6 +68,24 @@ async def create_record(
         details=f"Created {data.type.value}: {data.title}",
     )
 
+    # Real-time WebSocket Push to Patient
+    from app.services.websocket_manager import ws_manager
+    patient_user_id = patient.get("user_id")
+    if not patient_user_id:
+        user = await users_collection.find_one({"unique_id": patient.get("health_id")})
+        if user:
+            patient_user_id = str(user["_id"])
+    if patient_user_id:
+        await ws_manager.send_to_user(str(patient_user_id), {
+            "type": "RECORD_ADDED",
+            "message": f"New {data.type.value} record added by Dr. {current_user['name']}: {data.title}",
+            "data": {
+                "record_id": str(result.inserted_id),
+                "title": data.title,
+                "type": data.type.value,
+            }
+        })
+
     return RecordResponse(
         id=str(result.inserted_id),
         patient_id=data.patient_id,

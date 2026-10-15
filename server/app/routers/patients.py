@@ -149,7 +149,7 @@ async def get_my_qr(current_user: dict = Depends(require_role(["PATIENT"]))):
     img = qr.make_image(fill_color="black", back_color="white")
 
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
+    img.save(buf)
     buf.seek(0)
 
     return StreamingResponse(buf, media_type="image/png", headers={
@@ -185,53 +185,178 @@ async def get_my_records(current_user: dict = Depends(require_role(["PATIENT"]))
 
 @router.get("/my-patients")
 async def get_my_patients(current_user: dict = Depends(require_role(["DOCTOR"]))):
-    """Get all patients this doctor has ever attended (created records for)."""
+    """Get all patients who have given access to this doctor in past, sorted newest first."""
     from app.database import consent_collection
 
-    # Get distinct patient IDs from records created by this doctor
+    doctor_id = current_user["id"]
+    now = datetime.utcnow()
+
+    # 1. Patients who have given access to this doctor in the past (approved, expired, revoked, released)
+    past_consents = await consent_collection.find({
+        "requester_id": doctor_id,
+        "$or": [
+            {"status": {"$in": ["APPROVED", "EXPIRED", "REVOKED"]}},
+            {"granted_at": {"$ne": None}},
+            {"released_by_doctor": True},
+        ]
+    }).to_list(500)
+
+    consent_dates_map = {}
+    for c in past_consents:
+        pid = str(c["patient_id"])
+        c_dt = c.get("last_accessed_at") or c.get("granted_at") or c.get("updated_at") or c.get("created_at")
+        if c_dt:
+            if isinstance(c_dt, str):
+                try:
+                    c_dt = datetime.fromisoformat(c_dt.replace('Z', '+00:00')).replace(tzinfo=None)
+                except ValueError:
+                    c_dt = None
+            if c_dt:
+                if pid not in consent_dates_map or c_dt > consent_dates_map[pid]:
+                    consent_dates_map[pid] = c_dt
+
+    # 2. Patients with medical records created by this doctor
     pipeline = [
-        {"$match": {"doctor_id": current_user["id"]}},
+        {"$match": {"doctor_id": doctor_id}},
         {"$group": {
             "_id": "$patient_id",
-            "last_visit": {"$max": "$created_at"},
+            "last_created": {"$max": "$created_at"},
+            "last_record_date": {"$max": "$record_date"},
             "record_count": {"$sum": 1},
         }},
-        {"$sort": {"last_visit": -1}},
     ]
-    attended = await records_collection.aggregate(pipeline).to_list(200)
+    attended = await records_collection.aggregate(pipeline).to_list(500)
+    attended_map = {}
+    for entry in attended:
+        pid = entry["_id"]
+        dt1 = entry.get("last_created")
+        dt2 = entry.get("last_record_date")
+        if isinstance(dt2, str):
+            try:
+                dt2 = datetime.fromisoformat(dt2.replace('Z', '+00:00')).replace(tzinfo=None)
+            except ValueError:
+                dt2 = None
+        best_dt = dt1
+        if dt2 and (not best_dt or dt2 > best_dt):
+            best_dt = dt2
+        attended_map[pid] = {
+            "last_visit": best_dt,
+            "record_count": entry.get("record_count", 1),
+        }
+
+    # 3. Explicitly saved patients on the doctor user profile
+    doctor_doc = await users_collection.find_one({"_id": ObjectId(doctor_id)})
+    saved_patient_ids = set(doctor_doc.get("saved_patients", [])) if doctor_doc else set()
+
+    # Combine all unique patient IDs: consented + attended records + bookmarked
+    all_patient_ids = set(consent_dates_map.keys()) | set(attended_map.keys()) | saved_patient_ids
 
     result = []
-    for entry in attended:
-        patient = await patients_collection.find_one({"_id": ObjectId(entry["_id"])})
+
+    for pid in all_patient_ids:
+        try:
+            patient = await patients_collection.find_one({"_id": ObjectId(pid)})
+        except Exception:
+            patient = None
         if not patient:
             continue
 
         # Check if doctor currently has active consent
-        consent = await consent_collection.find_one({
-            "patient_id": entry["_id"],
-            "requester_id": current_user["id"],
+        active_consent = await consent_collection.find_one({
+            "patient_id": pid,
+            "requester_id": doctor_id,
             "status": "APPROVED",
         })
 
-        # Check if doctor has a pending consent request
+        # Validate expiration
+        is_active = False
+        expires_at_val = None
+        if active_consent:
+            exp_at = active_consent.get("expires_at")
+            if isinstance(exp_at, str):
+                try:
+                    exp_at = datetime.fromisoformat(exp_at.replace('Z', '+00:00'))
+                except ValueError:
+                    exp_at = None
+            if not exp_at or exp_at.replace(tzinfo=None) > now:
+                is_active = True
+                expires_at_val = active_consent.get("expires_at")
+
+        # Check for pending consent
         pending_consent = await consent_collection.find_one({
-            "patient_id": entry["_id"],
-            "requester_id": current_user["id"],
+            "patient_id": pid,
+            "requester_id": doctor_id,
             "status": "PENDING",
         })
 
+        # Compute the latest interaction date for this patient with this doctor
+        candidate_dates = []
+        if is_active:
+            # Active consultation happening now
+            candidate_dates.append(now)
+        if pid in attended_map and attended_map[pid]["last_visit"]:
+            candidate_dates.append(attended_map[pid]["last_visit"])
+        if pid in consent_dates_map:
+            candidate_dates.append(consent_dates_map[pid])
+
+        # Fallback to patient registration date if no date found
+        if not candidate_dates:
+            pat_created = patient.get("created_at")
+            if isinstance(pat_created, str):
+                try:
+                    pat_created = datetime.fromisoformat(pat_created.replace('Z', '+00:00')).replace(tzinfo=None)
+                except ValueError:
+                    pat_created = None
+            candidate_dates.append(pat_created or now)
+
+        latest_visit_dt = max(candidate_dates)
+        record_count = attended_map[pid]["record_count"] if pid in attended_map else 0
+
         result.append({
-            "patient_id": entry["_id"],
+            "patient_id": pid,
             "patient_name": patient["name"],
             "patient_health_id": patient["health_id"],
-            "last_visit": entry["last_visit"],
-            "record_count": entry["record_count"],
-            "has_active_consent": consent is not None,
+            "last_visit": latest_visit_dt.isoformat(),
+            "record_count": record_count,
+            "has_active_consent": is_active,
             "is_pending": pending_consent is not None,
-            "expires_at": consent.get("expires_at") if consent else None,
+            "expires_at": expires_at_val,
+            "is_saved": pid in saved_patient_ids,
         })
 
+    # Sort newest first (descending by latest visit/interaction date)
+    result.sort(key=lambda x: str(x["last_visit"] or ""), reverse=True)
     return result
+
+
+@router.post("/my-patients/add/{patient_id}")
+async def add_patient_to_history(
+    patient_id: str,
+    current_user: dict = Depends(require_role(["DOCTOR"])),
+):
+    """Doctor explicitly bookmarks/adds a patient to their Patient History."""
+    patient = await patients_collection.find_one({"_id": ObjectId(patient_id)})
+    if not patient:
+        raise HTTPException(status_code=404, detail="Patient not found")
+
+    await users_collection.update_one(
+        {"_id": ObjectId(current_user["id"])},
+        {"$addToSet": {"saved_patients": patient_id}}
+    )
+    return {"message": f"{patient['name']} added to your Patient History."}
+
+
+@router.delete("/my-patients/remove/{patient_id}")
+async def remove_patient_from_history(
+    patient_id: str,
+    current_user: dict = Depends(require_role(["DOCTOR"])),
+):
+    """Doctor removes a bookmarked patient from their Patient History."""
+    await users_collection.update_one(
+        {"_id": ObjectId(current_user["id"])},
+        {"$pull": {"saved_patients": patient_id}}
+    )
+    return {"message": "Patient removed from your history list."}
 
 
 @router.get("/lookup/{query}")
@@ -319,6 +444,12 @@ async def get_patient_timeline(
             action="VIEW",
             resource_type="timeline",
             details="Viewed patient timeline",
+        )
+
+        # Update last_accessed_at on consent so last_visit reflects this consultation
+        await consent_collection.update_one(
+            {"_id": consent["_id"]},
+            {"$set": {"last_accessed_at": datetime.utcnow()}}
         )
     else:
         raise HTTPException(status_code=403, detail="Access denied")
