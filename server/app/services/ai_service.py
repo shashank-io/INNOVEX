@@ -1,22 +1,24 @@
 """
-AI service — uses Mistral Small API for doctor-only medical analysis.
+AI service — uses Groq API for doctor-only medical analysis.
 All patient data is anonymized before being sent to the AI.
 """
 import httpx
-from app.config import MISTRAL_API_KEY
+from app.config import GROQ_API_KEY, GROQ_MODEL, MISTRAL_API_KEY
 
-MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions"
-MODEL = "mistral-small-latest"
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+# Use GROQ key first, fall back to MISTRAL key if provided
+ACTIVE_API_KEY = GROQ_API_KEY or MISTRAL_API_KEY
+MODEL = GROQ_MODEL or "qwen/qwen3.8-27b"
 
 
 async def chat_with_ai(anonymized_context: str, question: str) -> str:
     """
-    Send anonymized patient data + doctor's question to Mistral AI.
+    Send anonymized patient data + doctor's question to Groq AI.
     Returns the AI's analysis.
     """
-    if not MISTRAL_API_KEY:
+    if not ACTIVE_API_KEY:
         return (
-            "[AI Demo Mode] Mistral API key not configured. "
+            "[AI Demo Mode] AI API key not configured. "
             "In production, this would analyze the patient's medical history and provide insights. "
             f"Context length: {len(anonymized_context)} chars. Question: {question}"
         )
@@ -38,9 +40,9 @@ async def chat_with_ai(anonymized_context: str, question: str) -> str:
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
-                MISTRAL_API_URL,
+                GROQ_API_URL,
                 headers={
-                    "Authorization": f"Bearer {MISTRAL_API_KEY}",
+                    "Authorization": f"Bearer {ACTIVE_API_KEY}",
                     "Content-Type": "application/json",
                 },
                 json={
@@ -52,14 +54,22 @@ async def chat_with_ai(anonymized_context: str, question: str) -> str:
             )
             response.raise_for_status()
             data = response.json()
-            return data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]["message"]
+            return choice.get("content") or choice.get("reasoning") or "No response generated."
+    except httpx.HTTPStatusError as e:
+        error_detail = ""
+        try:
+            error_detail = e.response.text
+        except Exception:
+            pass
+        return f"[AI Error] Groq API returned status {e.response.status_code}: {error_detail or str(e)}"
     except httpx.HTTPError as e:
-        return f"[AI Error] Failed to get response from Mistral: {str(e)}"
+        return f"[AI Error] Failed to get response from Groq AI: {str(e)}"
 
 
 async def check_drug_interactions(medicines: list[str], allergies: list[str]) -> str:
     """Check drug interactions and allergy conflicts using AI."""
-    if not MISTRAL_API_KEY:
+    if not ACTIVE_API_KEY:
         return (
             f"[AI Demo Mode] Would check interactions between: {', '.join(medicines)}. "
             f"Patient allergies: {', '.join(allergies) if allergies else 'None'}."
@@ -80,9 +90,9 @@ async def check_drug_interactions(medicines: list[str], allergies: list[str]) ->
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
-                MISTRAL_API_URL,
+                GROQ_API_URL,
                 headers={
-                    "Authorization": f"Bearer {MISTRAL_API_KEY}",
+                    "Authorization": f"Bearer {ACTIVE_API_KEY}",
                     "Content-Type": "application/json",
                 },
                 json={
@@ -94,6 +104,15 @@ async def check_drug_interactions(medicines: list[str], allergies: list[str]) ->
             )
             response.raise_for_status()
             data = response.json()
-            return data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]["message"]
+            return choice.get("content") or choice.get("reasoning") or "No response generated."
+    except httpx.HTTPStatusError as e:
+        error_detail = ""
+        try:
+            error_detail = e.response.text
+        except Exception:
+            pass
+        return f"[AI Error] Groq API returned status {e.response.status_code}: {error_detail or str(e)}"
     except httpx.HTTPError as e:
         return f"[AI Error] Failed to check interactions: {str(e)}"
+

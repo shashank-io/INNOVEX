@@ -22,7 +22,7 @@ MedLedger centralizes patient medical records with unique Health IDs, consent-ba
 | Frontend | React 18 + TypeScript + Vite + Tailwind CSS |
 | Backend | FastAPI (Python) |
 | Database | MongoDB Atlas |
-| AI | Mistral Small API |
+| AI | Groq API (Qwen 3.8 27B) |
 | Auth | JWT + bcrypt |
 
 ## Quick Start
@@ -37,7 +37,7 @@ MedLedger centralizes patient medical records with unique Health IDs, consent-ba
 cd server
 pip install -r requirements.txt
 cp .env.example .env
-# Edit .env with your MongoDB URI and Mistral API key
+# Edit .env with your MongoDB URI and Groq API key
 uvicorn app.main:app --reload --port 8000
 ```
 Swagger docs at http://localhost:8000/docs
@@ -67,7 +67,7 @@ App at http://localhost:5173
 MONGO_URI=mongodb+srv://user:pass@cluster.mongodb.net/medledger
 JWT_SECRET=your-secret-key
 JWT_EXPIRY_HOURS=24
-MISTRAL_API_KEY=your-mistral-key  # optional, demo mode works without it
+GROQ_API_KEY=your-groq-key  # optional, demo mode works without it
 ```
 
 ## Project Structure

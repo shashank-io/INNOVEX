@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
-import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users, FileText, CreditCard, Camera, Download, Building2, ShieldCheck, Clock } from 'lucide-react';
+import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users, FileText, CreditCard, Camera, Download, Building2, ShieldCheck, Clock, Lock, Activity } from 'lucide-react';
 import { downloadIdCard } from '../utils/downloadIdCard';
 import { QRCodeSVG } from 'qrcode.react';
 import { Html5Qrcode } from 'html5-qrcode';
@@ -550,6 +550,19 @@ export default function DoctorDashboard() {
                                     {t.icon} {t.label}
                                 </button>
                             ))}
+                            {/* Blocked Diabetes Analysis Button */}
+                            <button
+                                type="button"
+                                disabled
+                                title="Diabetes Analysis — Currently Blocked (Feature in Development)"
+                                className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-gray-400 bg-gray-50/80 border border-dashed border-gray-200 cursor-not-allowed select-none transition-all"
+                            >
+                                <Activity className="w-4 h-4 text-gray-400" />
+                                <span>Diabetes Analysis</span>
+                                <span className="inline-flex items-center gap-1 text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200/70">
+                                    <Lock className="w-2.5 h-2.5" /> Blocked
+                                </span>
+                            </button>
                         </div>
 
                         {/* Active Patients Tab */}
