@@ -7,6 +7,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { Html5Qrcode } from 'html5-qrcode';
 import LogoutModal from '../components/LogoutModal';
 import BlockchainProofModal from '../components/BlockchainProofModal';
+import MLDiagnostics from '../components/MLDiagnostics';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useLiveUpdates, type LiveEvent } from '../hooks/useLiveUpdates';
@@ -70,7 +71,7 @@ export default function DoctorDashboard() {
     const [showLogoutModal, setShowLogoutModal] = useState(false);
     const [showIdCard, setShowIdCard] = useState(false);
     const [liveToast, setLiveToast] = useState<ToastData | null>(null);
-    const [tab, setTab] = useState<'active' | 'history' | 'lookup' | 'register' | 'ai'>(
+    const [tab, setTab] = useState<'active' | 'history' | 'lookup' | 'register' | 'ai' | 'ml'>(
         (localStorage.getItem('doctorTab') as any) || 'active'
     );
     useEffect(() => { localStorage.setItem('doctorTab', tab); }, [tab]);
@@ -735,25 +736,13 @@ export default function DoctorDashboard() {
                                     { key: 'lookup', label: 'Patient Lookup', icon: <Search className="w-4 h-4" /> },
                                     { key: 'register', label: 'Register Patient', icon: <Plus className="w-4 h-4" /> },
                                     { key: 'ai', label: 'AI Assistant', icon: <Brain className="w-4 h-4" /> },
+                                    { key: 'ml', label: 'ML Diagnostics', icon: <Activity className="w-4 h-4" /> },
                                 ] as const).map((t) => (
                                     <button key={t.key} onClick={() => { setTab(t.key); setSearchTerm(''); }}
                                         className={`flex items-center gap-2 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${tab === t.key ? 'bg-gradient-to-r from-teal-500 to-emerald-600 text-white shadow-sm shadow-teal-500/30' : 'text-gray-600 hover:text-gray-900 hover:bg-teal-50/60'}`}>
                                         {t.icon} <span>{t.label}</span>
                                     </button>
                                 ))}
-                                {/* Blocked Diabetes Analysis Button */}
-                                <button
-                                    type="button"
-                                    disabled
-                                    title="Diabetes Analysis — Currently Blocked (Feature in Development)"
-                                    className="flex items-center gap-2 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-medium text-gray-400 bg-gray-50 border border-dashed border-gray-200 cursor-not-allowed select-none whitespace-nowrap opacity-85"
-                                >
-                                    <Activity className="w-4 h-4 text-gray-400" />
-                                    <span>Diabetes Analysis</span>
-                                    <span className="inline-flex items-center gap-1 text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200/70">
-                                        <Lock className="w-2.5 h-2.5" /> Blocked
-                                    </span>
-                                </button>
                             </div>
                         </div>
 
@@ -1558,6 +1547,18 @@ export default function DoctorDashboard() {
                                     </div>
                                 </div>
                             </div>
+                        )}
+
+                        {/* ML Diagnostics Tab */}
+                        {tab === 'ml' && (
+                            <MLDiagnostics
+                                activePatients={activePatients}
+                                initialPatientId={selectedPatient}
+                                onRecordSaved={() => {
+                                    if (selectedPatient) loadTimeline(selectedPatient);
+                                    loadMyPatients();
+                                }}
+                            />
                         )}
                     </>
                 )}
