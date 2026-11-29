@@ -9,7 +9,8 @@ from app.models.record import RecordCreate, RecordResponse
 from app.middleware.auth import get_current_user
 from app.middleware.rbac import require_role
 from app.services.audit import log_access
-from app.config import UPLOAD_DIR
+from app.services.blockchain import blockchain_service, calculate_data_hash
+from app.config import UPLOAD_DIR, POLYGON_EXPLORER_URL
 
 router = APIRouter(prefix="/api/records", tags=["Medical Records"])
 
@@ -42,7 +43,30 @@ async def create_record(
         if hospital:
             hospital_name = hospital["name"]
 
+    # Generate ObjectId and anchor cryptographic proof
+    record_id = ObjectId()
+    patient_health_id = patient.get("health_id", "MED-UNKNOWN")
+
+    record_hash_payload = {
+        "patient_id": data.patient_id,
+        "type": data.type.value,
+        "title": data.title,
+        "description": data.description,
+        "medicines": [m.model_dump() for m in data.medicines],
+        "record_date": data.record_date.isoformat(),
+    }
+    doc_hash = calculate_data_hash(record_hash_payload)
+
+    chain_proof = await blockchain_service.anchor_record(
+        record_id=str(record_id),
+        patient_health_id=patient_health_id,
+        doctor_id=current_user["id"],
+        document_hash=doc_hash,
+        record_type=data.type.value,
+    )
+
     record_doc = {
+        "_id": record_id,
         "patient_id": data.patient_id,
         "doctor_id": current_user["id"],
         "doctor_name": current_user["name"],
@@ -53,11 +77,16 @@ async def create_record(
         "data": data.data,
         "medicines": [m.model_dump() for m in data.medicines],
         "attachment_url": None,
+        "document_hash": chain_proof["document_hash"],
+        "blockchain_tx_hash": chain_proof["blockchain_tx_hash"],
+        "blockchain_network": chain_proof["blockchain_network"],
+        "block_number": chain_proof["block_number"],
+        "is_verified_on_chain": True,
         "record_date": data.record_date.isoformat(),
         "created_at": datetime.utcnow(),
     }
 
-    result = await records_collection.insert_one(record_doc)
+    await records_collection.insert_one(record_doc)
 
     await log_access(
         patient_id=data.patient_id,
@@ -65,7 +94,7 @@ async def create_record(
         accessor_role="DOCTOR",
         action="CREATE",
         resource_type="record",
-        details=f"Created {data.type.value}: {data.title}",
+        details=f"Created {data.type.value}: {data.title} (Anchored on {chain_proof['blockchain_network']})",
     )
 
     # Real-time WebSocket Push to Patient
@@ -78,16 +107,17 @@ async def create_record(
     if patient_user_id:
         await ws_manager.send_to_user(str(patient_user_id), {
             "type": "RECORD_ADDED",
-            "message": f"New {data.type.value} record added by Dr. {current_user['name']}: {data.title}",
+            "message": f"New {data.type.value} record added by Dr. {current_user['name']}: {data.title} [Verified on Blockchain]",
             "data": {
-                "record_id": str(result.inserted_id),
+                "record_id": str(record_id),
                 "title": data.title,
                 "type": data.type.value,
+                "blockchain_tx_hash": chain_proof["blockchain_tx_hash"],
             }
         })
 
     return RecordResponse(
-        id=str(result.inserted_id),
+        id=str(record_id),
         patient_id=data.patient_id,
         doctor_id=current_user["id"],
         doctor_name=current_user["name"],
@@ -97,6 +127,11 @@ async def create_record(
         data=data.data,
         medicines=data.medicines,
         attachment_url=None,
+        document_hash=chain_proof["document_hash"],
+        blockchain_tx_hash=chain_proof["blockchain_tx_hash"],
+        blockchain_network=chain_proof["blockchain_network"],
+        block_number=chain_proof["block_number"],
+        is_verified_on_chain=True,
         record_date=data.record_date,
         created_at=record_doc["created_at"],
     )
@@ -141,6 +176,8 @@ async def get_patient_records(
         doctor = await users_collection.find_one({"_id": ObjectId(r["doctor_id"])})
         r["id"] = str(r["_id"])
         r["doctor_name"] = doctor["name"] if doctor else "Unknown"
+        if r.get("blockchain_tx_hash"):
+            r["explorer_url"] = f"{POLYGON_EXPLORER_URL.rstrip('/')}/tx/{r['blockchain_tx_hash']}"
         del r["_id"]
         result.append(r)
 
@@ -176,6 +213,8 @@ async def get_record(
     doctor = await users_collection.find_one({"_id": ObjectId(record["doctor_id"])})
     record["id"] = str(record["_id"])
     record["doctor_name"] = doctor["name"] if doctor else "Unknown"
+    if record.get("blockchain_tx_hash"):
+        record["explorer_url"] = f"{POLYGON_EXPLORER_URL.rstrip('/')}/tx/{record['blockchain_tx_hash']}"
     del record["_id"]
 
     return record
@@ -205,10 +244,32 @@ async def upload_attachment(
     with open(filepath, "wb") as f:
         f.write(content)
 
-    # Update record
+    # Cryptographic hash of the uploaded document/scan/report
+    doc_hash = calculate_data_hash(content)
+
+    # Fetch patient health ID
+    patient = await patients_collection.find_one({"_id": ObjectId(record["patient_id"])})
+    patient_health_id = patient.get("health_id", "MED-UNKNOWN") if patient else "MED-UNKNOWN"
+
+    chain_proof = await blockchain_service.anchor_record(
+        record_id=record_id,
+        patient_health_id=patient_health_id,
+        doctor_id=current_user["id"],
+        document_hash=doc_hash,
+        record_type="ATTACHMENT",
+    )
+
+    # Update record with file and blockchain anchoring metadata
     await records_collection.update_one(
         {"_id": ObjectId(record_id)},
-        {"$set": {"attachment_url": f"/uploads/{filename}"}},
+        {"$set": {
+            "attachment_url": f"/uploads/{filename}",
+            "document_hash": doc_hash,
+            "blockchain_tx_hash": chain_proof["blockchain_tx_hash"],
+            "blockchain_network": chain_proof["blockchain_network"],
+            "block_number": chain_proof["block_number"],
+            "is_verified_on_chain": True,
+        }},
     )
 
     await log_access(
@@ -217,7 +278,64 @@ async def upload_attachment(
         accessor_role="DOCTOR",
         action="CREATE",
         resource_type="attachment",
-        details=f"Uploaded file to record {record_id}",
+        details=f"Uploaded file to record {record_id} (Anchored on {chain_proof['blockchain_network']})",
     )
 
-    return {"message": "File uploaded", "url": f"/uploads/{filename}"}
+    return {
+        "message": "File uploaded and anchored to blockchain",
+        "url": f"/uploads/{filename}",
+        "document_hash": doc_hash,
+        "blockchain_tx_hash": chain_proof["blockchain_tx_hash"],
+        "blockchain_network": chain_proof["blockchain_network"],
+        "block_number": chain_proof["block_number"],
+        "explorer_url": chain_proof["explorer_url"],
+    }
+
+
+@router.get("/{record_id}/verify-chain")
+async def verify_record_chain(
+    record_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Verifies the cryptographic integrity of a record and its attachment against the blockchain.
+    """
+    record = await records_collection.find_one({"_id": ObjectId(record_id)})
+    if not record:
+        raise HTTPException(status_code=404, detail="Record not found")
+
+    # Access check (Doctor with consent or Patient himself)
+    if current_user["role"] == "DOCTOR":
+        consent = await consent_collection.find_one({
+            "patient_id": record["patient_id"],
+            "requester_id": current_user["id"],
+            "status": "APPROVED",
+        })
+        if not consent or (consent.get("expires_at") and consent["expires_at"] < datetime.utcnow()):
+            raise HTTPException(status_code=403, detail="No active consent to view this record")
+    elif current_user["role"] == "PATIENT":
+        patient = await patients_collection.find_one({"user_id": current_user["id"]})
+        if not patient or str(patient["_id"]) != record["patient_id"]:
+            raise HTTPException(status_code=403, detail="Access denied")
+
+    stored_hash = record.get("document_hash")
+    stored_tx = record.get("blockchain_tx_hash")
+
+    # If there is a physical file attached, read and recompute hash
+    file_bytes = None
+    attachment_url = record.get("attachment_url")
+    if attachment_url and attachment_url.startswith("/uploads/"):
+        filename = os.path.basename(attachment_url)
+        disk_path = os.path.join(UPLOAD_DIR, filename)
+        if os.path.exists(disk_path):
+            with open(disk_path, "rb") as f:
+                file_bytes = f.read()
+
+    verification_result = await blockchain_service.verify_record(
+        record_id=record_id,
+        current_data_bytes=file_bytes,
+        stored_hash=stored_hash or "",
+        stored_tx_hash=stored_tx
+    )
+
+    return verification_result

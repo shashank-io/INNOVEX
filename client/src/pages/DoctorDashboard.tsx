@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
-import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users, FileText, CreditCard, Camera, Download, Building2, ShieldCheck, Clock, Lock, Activity, ChevronDown, ChevronUp, Bookmark, BookmarkCheck, Trash2, UserCheck } from 'lucide-react';
+import { Heart, LogOut, Search, Plus, Send, Brain, AlertTriangle, Loader2, Users, FileText, CreditCard, Camera, Download, Building2, ShieldCheck, Clock, Lock, Activity, ChevronDown, ChevronUp, Bookmark, BookmarkCheck, Trash2 } from 'lucide-react';
 import { downloadIdCard } from '../utils/downloadIdCard';
 import { QRCodeSVG } from 'qrcode.react';
 import { Html5Qrcode } from 'html5-qrcode';
 import LogoutModal from '../components/LogoutModal';
+import BlockchainProofModal from '../components/BlockchainProofModal';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useLiveUpdates, type LiveEvent } from '../hooks/useLiveUpdates';
@@ -78,6 +79,7 @@ export default function DoctorDashboard() {
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedPatient, setSelectedPatient] = useState<string | null>(null);
     const [patientTimeline, setPatientTimeline] = useState<{ patient: Record<string, unknown>; records: Record<string, unknown>[] } | null>(null);
+    const [selectedBlockchainRecord, setSelectedBlockchainRecord] = useState<Record<string, unknown> | null>(null);
     const [tick, setTick] = useState(0);
     const [pendingRequests, setPendingRequests] = useState<Set<string>>(new Set());
 
@@ -977,6 +979,26 @@ export default function DoctorDashboard() {
                                                                     )}
                                                                 </div>
                                                             )}
+                                                            <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between flex-wrap gap-2">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setSelectedBlockchainRecord(r)}
+                                                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 transition cursor-pointer"
+                                                                >
+                                                                    <ShieldCheck className="w-3.5 h-3.5 text-purple-600" />
+                                                                    <span>Polygon Blockchain Proof</span>
+                                                                </button>
+                                                                {Boolean(r.blockchain_tx_hash) && (
+                                                                    <a
+                                                                        href={(r.explorer_url as string) || `https://amoy.polygonscan.com/tx/${r.blockchain_tx_hash as string}`}
+                                                                        target="_blank"
+                                                                        rel="noreferrer"
+                                                                        className="text-[11px] text-purple-600 hover:text-purple-800 font-mono underline flex items-center gap-1"
+                                                                    >
+                                                                        Tx: {(r.blockchain_tx_hash as string).slice(0, 8)}...{(r.blockchain_tx_hash as string).slice(-6)} ↗
+                                                                    </a>
+                                                                )}
+                                                            </div>
                                                         </div>
                                                     </div>
                                                 ))}
@@ -1541,6 +1563,7 @@ export default function DoctorDashboard() {
                 )}
             </div>
             <LogoutModal isOpen={showLogoutModal} onClose={() => setShowLogoutModal(false)} onConfirm={logout} />
+            <BlockchainProofModal isOpen={!!selectedBlockchainRecord} onClose={() => setSelectedBlockchainRecord(null)} record={selectedBlockchainRecord} />
             <LiveToast toast={liveToast} onClose={() => setLiveToast(null)} />
         </div>
     );

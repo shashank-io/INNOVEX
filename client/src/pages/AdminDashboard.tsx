@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api';
-import { Heart, LogOut, Users, FileText, Clock, CreditCard, Download, Search, Plus, X, ChevronDown, ChevronUp, ShieldCheck, Building2, Activity } from 'lucide-react';
+import { Heart, LogOut, Users, FileText, Clock, CreditCard, Download, Search, Plus, X, ChevronDown, ChevronUp, Building2, Activity } from 'lucide-react';
 import { downloadIdCard } from '../utils/downloadIdCard';
 import { QRCodeSVG } from 'qrcode.react';
 import LogoutModal from '../components/LogoutModal';

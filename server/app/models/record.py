@@ -41,5 +41,10 @@ class RecordResponse(BaseModel):
     data: Dict[str, Any]
     medicines: List[Medicine]
     attachment_url: Optional[str] = None
+    document_hash: Optional[str] = None
+    blockchain_tx_hash: Optional[str] = None
+    blockchain_network: Optional[str] = None
+    block_number: Optional[int] = None
+    is_verified_on_chain: bool = False
     record_date: date
     created_at: datetime

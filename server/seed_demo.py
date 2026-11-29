@@ -268,6 +268,9 @@ async def main():
         if r["h_id"] == hosp_ids[0]: h_name = hospital_data[0]["name"]
         elif r["h_id"] == hosp_ids[1]: h_name = hospital_data[1]["name"]
 
+        doc_hash = hashlib.sha256(f"{r['title']}|{r['type']}|{pat_health_ids[r['pi']]}|{r['days']}".encode()).hexdigest()
+        simulated_tx = "0x" + hashlib.sha256(f"POLYGON_AMOY_SEED|{doc_hash}".encode()).hexdigest()
+
         record_docs.append({
             "patient_id": pat_profile_ids[r["pi"]],
             "doctor_id": doc_ids[r["di"]],
@@ -279,6 +282,11 @@ async def main():
             "data": {},
             "medicines": r["meds"],
             "attachment_url": None,
+            "document_hash": doc_hash,
+            "blockchain_tx_hash": simulated_tx,
+            "blockchain_network": "Polygon Amoy (Anchor Proof)",
+            "block_number": 14850000 + int(r["days"] * 100),
+            "is_verified_on_chain": True,
             "record_date": (now - timedelta(days=r["days"])).isoformat(),
             "created_at": now - timedelta(days=r["days"]),
         })

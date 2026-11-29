@@ -3,8 +3,9 @@ import { useAuth } from '../context/AuthContext';
 import api from '../api';
 import type { Patient, MedicalRecord, Consent } from '../types';
 import { QRCodeSVG } from 'qrcode.react';
-import { Heart, Shield, Clock, FileText, AlertTriangle, LogOut, ChevronRight, Download, CreditCard, ChevronDown, ChevronUp, LayoutDashboard, ShieldCheck, Activity } from 'lucide-react';
+import { Heart, Shield, Clock, FileText, AlertTriangle, LogOut, ChevronRight, Download, CreditCard, ChevronDown, ChevronUp, LayoutDashboard, ShieldCheck } from 'lucide-react';
 import LogoutModal from '../components/LogoutModal';
+import BlockchainProofModal from '../components/BlockchainProofModal';
 import { downloadIdCard } from '../utils/downloadIdCard';
 import { useLiveUpdates, type LiveEvent } from '../hooks/useLiveUpdates';
 import LiveToast, { type ToastData } from '../components/LiveToast';
@@ -30,6 +31,7 @@ export default function PatientDashboard() {
     const [liveToast, setLiveToast] = useState<ToastData | null>(null);
     const [patient, setPatient] = useState<Patient | null>(null);
     const [records, setRecords] = useState<MedicalRecord[]>([]);
+    const [selectedBlockchainRecord, setSelectedBlockchainRecord] = useState<MedicalRecord | null>(null);
     const [consents, setConsents] = useState<Consent[]>([]);
     const [tab, setTab] = useState<'overview' | 'records' | 'consent'>(
         (localStorage.getItem('patientTab') as any) || 'overview'
@@ -459,6 +461,26 @@ export default function PatientDashboard() {
                                                 )}
                                             </div>
                                         )}
+                                        <div className="mt-3.5 pt-2.5 border-t border-teal-50 flex items-center justify-between flex-wrap gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => setSelectedBlockchainRecord(r)}
+                                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 transition cursor-pointer"
+                                            >
+                                                <ShieldCheck className="w-3.5 h-3.5 text-purple-600" />
+                                                <span>Polygon Blockchain Proof</span>
+                                            </button>
+                                            {r.blockchain_tx_hash && (
+                                                <a
+                                                    href={r.explorer_url || `https://amoy.polygonscan.com/tx/${r.blockchain_tx_hash}`}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="text-[11px] text-purple-600 hover:text-purple-800 font-mono underline flex items-center gap-1"
+                                                >
+                                                    Tx: {r.blockchain_tx_hash.slice(0, 8)}...{r.blockchain_tx_hash.slice(-6)} ↗
+                                                </a>
+                                            )}
+                                        </div>
                                     </div>
                                     <ChevronRight className="w-5 h-5 text-gray-300 shrink-0 hidden sm:block" />
                                 </div>
@@ -569,6 +591,7 @@ export default function PatientDashboard() {
                 )}
             </div>
             <LogoutModal isOpen={showLogoutModal} onClose={() => setShowLogoutModal(false)} onConfirm={logout} />
+            <BlockchainProofModal isOpen={!!selectedBlockchainRecord} onClose={() => setSelectedBlockchainRecord(null)} record={selectedBlockchainRecord} />
             <LiveToast toast={liveToast} onClose={() => setLiveToast(null)} />
         </div>
     );

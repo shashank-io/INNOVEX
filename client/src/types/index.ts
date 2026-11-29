@@ -59,6 +59,12 @@ export interface MedicalRecord {
     data: Record<string, unknown>;
     medicines: Medicine[];
     attachment_url?: string;
+    document_hash?: string;
+    blockchain_tx_hash?: string;
+    blockchain_network?: string;
+    block_number?: number;
+    explorer_url?: string;
+    is_verified_on_chain?: boolean;
     record_date: string;
     created_at: string;
 }

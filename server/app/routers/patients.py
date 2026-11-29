@@ -12,6 +12,7 @@ from app.middleware.auth import get_current_user
 from app.middleware.rbac import require_role
 from app.services.health_id import generate_health_id
 from app.services.audit import log_access
+from app.config import POLYGON_EXPLORER_URL
 import hashlib
 import re as regex_mod
 
@@ -177,6 +178,8 @@ async def get_my_records(current_user: dict = Depends(require_role(["PATIENT"]))
 
         r["id"] = str(r["_id"])
         r["doctor_name"] = doctor_name
+        if r.get("blockchain_tx_hash"):
+            r["explorer_url"] = f"{POLYGON_EXPLORER_URL.rstrip('/')}/tx/{r['blockchain_tx_hash']}"
         del r["_id"]
         result.append(r)
 
@@ -466,6 +469,8 @@ async def get_patient_timeline(
         doctor = await users_collection.find_one({"_id": ObjectId(r["doctor_id"])})
         r["id"] = str(r["_id"])
         r["doctor_name"] = doctor["name"] if doctor else "Unknown"
+        if r.get("blockchain_tx_hash"):
+            r["explorer_url"] = f"{POLYGON_EXPLORER_URL.rstrip('/')}/tx/{r['blockchain_tx_hash']}"
         del r["_id"]
         result.append(r)
 
