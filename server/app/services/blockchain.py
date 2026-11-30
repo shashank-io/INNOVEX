@@ -91,7 +91,12 @@ class BlockchainService:
         """Attempts to initialize Web3 client if web3 library is installed."""
         try:
             from web3 import Web3
-            self._w3 = Web3(Web3.HTTPProvider(self.rpc_url, request_kwargs={"timeout": 5}))
+            from web3.middleware import ExtraDataToPOAMiddleware
+            self._w3 = Web3(Web3.HTTPProvider(self.rpc_url, request_kwargs={"timeout": 10}))
+            try:
+                self._w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
+            except Exception:
+                pass
             if self.contract_address and self._w3.is_address(self.contract_address):
                 self._contract = self._w3.eth.contract(
                     address=Web3.to_checksum_address(self.contract_address),
@@ -114,6 +119,9 @@ class BlockchainService:
         Anchors a document hash and proof onto Polygon Amoy.
         Falls back seamlessly to local cryptographic proof if live network is unconfigured or unavailable.
         """
+        if not self._contract:
+            self._init_web3()
+
         # Try live Polygon Amoy transaction if contract and wallet are configured
         if self._w3 and self._contract and self.private_key:
             try:
@@ -145,7 +153,7 @@ class BlockchainService:
                     str(record_type)
                 ).build_transaction({
                     "chainId": self.chain_id,
-                    "gas": 300000,
+                    "gas": 500000,
                     "maxFeePerGas": max_fee,
                     "maxPriorityFeePerGas": priority_fee,
                     "nonce": nonce,
