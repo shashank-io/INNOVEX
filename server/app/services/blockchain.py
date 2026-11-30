@@ -122,6 +122,21 @@ class BlockchainService:
                 sender = account.address
                 nonce = self._w3.eth.get_transaction_count(sender, "pending")
 
+                # Dynamic EIP-1559 gas fee estimation for Polygon Amoy
+                try:
+                    priority_fee = self._w3.eth.max_priority_fee
+                except Exception:
+                    priority_fee = self._w3.to_wei(35, "gwei")
+                priority_fee = max(priority_fee, self._w3.to_wei(30, "gwei"))
+
+                try:
+                    latest_block = self._w3.eth.get_block("latest")
+                    base_fee = latest_block.get("baseFeePerGas", self._w3.to_wei(30, "gwei"))
+                except Exception:
+                    base_fee = self._w3.to_wei(35, "gwei")
+
+                max_fee = int(base_fee * 2) + priority_fee
+
                 txn = self._contract.functions.anchorRecord(
                     str(record_id),
                     str(patient_health_id),
@@ -130,15 +145,16 @@ class BlockchainService:
                     str(record_type)
                 ).build_transaction({
                     "chainId": self.chain_id,
-                    "gas": 250000,
-                    "maxFeePerGas": self._w3.to_wei("35", "gwei"),
-                    "maxPriorityFeePerGas": self._w3.to_wei("30", "gwei"),
+                    "gas": 300000,
+                    "maxFeePerGas": max_fee,
+                    "maxPriorityFeePerGas": priority_fee,
                     "nonce": nonce,
                     "from": sender,
                 })
 
                 signed_tx = self._w3.eth.account.sign_transaction(txn, private_key=self.private_key)
-                tx_hash_bytes = self._w3.eth.send_raw_transaction(signed_tx.rawTransaction)
+                raw_tx = getattr(signed_tx, "raw_transaction", getattr(signed_tx, "rawTransaction", None))
+                tx_hash_bytes = self._w3.eth.send_raw_transaction(raw_tx)
                 tx_hash = self._w3.to_hex(tx_hash_bytes)
 
                 # Return live transaction data
