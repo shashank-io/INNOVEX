@@ -6,22 +6,27 @@ Provides calibrated, evidence-based predictive models for:
 """
 
 import math
+from pathlib import Path
 from typing import Dict, Any, List, Optional
+import joblib
+import pandas as pd
 from pydantic import BaseModel, Field
+
+
+DIABETES_MODEL_PATH = Path(__file__).resolve().parent.parent / "ml_models" / "diabetes_model.joblib"
 
 
 # ── Schemas ─────────────────────────────────────────────────────────────────
 
 class DiabetesInput(BaseModel):
-    age: int = Field(..., ge=1, le=120, description="Age in years")
+    age: float = Field(..., ge=1, le=120, description="Age in years")
     gender: str = Field("Male", description="Male / Female / Other")
+    hypertension: bool = Field(False, description="History of hypertension")
+    heart_disease: bool = Field(False, description="History of heart disease")
+    smoking_history: str = Field("never", description="never / former / current / not current / ever / No Info")
     bmi: float = Field(..., ge=10.0, le=70.0, description="Body Mass Index (kg/m²)")
-    fasting_blood_sugar: float = Field(..., ge=40.0, le=400.0, description="Fasting glucose in mg/dL")
     hba1c_level: float = Field(..., ge=3.0, le=16.0, description="HbA1c percentage (%)")
-    blood_pressure_systolic: int = Field(120, ge=70, le=250, description="Systolic BP (mmHg)")
-    blood_pressure_diastolic: int = Field(80, ge=40, le=150, description="Diastolic BP (mmHg)")
-    family_history_diabetes: bool = Field(False, description="Positive family history of diabetes")
-    physical_activity_level: str = Field("moderate", description="sedentary / moderate / active")
+    blood_glucose_level: float = Field(..., ge=40.0, le=400.0, description="Blood glucose in mg/dL")
 
 
 class HeartDiseaseInput(BaseModel):
@@ -51,60 +56,35 @@ class PredictionResult(BaseModel):
 
 class MLClinicalService:
     """
-    Implements calibrated ensemble scoring combining regularized logistic regression
-    and clinical decision rules for diabetes and cardiovascular disease risk.
+    Provides clinical risk predictions:
+    - Diabetes: trained RandomForestClassifier pipeline (diabetes_model.joblib)
+    - Heart Disease: calibrated logistic regression & clinical decision rules
     """
 
+    def __init__(self):
+        self._diabetes_model = None
+
+    def _get_diabetes_model(self):
+        if self._diabetes_model is None:
+            if not DIABETES_MODEL_PATH.exists():
+                raise FileNotFoundError(f"Trained diabetes model not found at {DIABETES_MODEL_PATH}")
+            self._diabetes_model = joblib.load(DIABETES_MODEL_PATH)
+        return self._diabetes_model
+
     def predict_diabetes(self, inp: DiabetesInput) -> PredictionResult:
-        # Logistic regression intercept and feature weights calibrated from research notebook
-        # Key predictive features: HbA1c, Fasting glucose, BMI, Age, Systolic BP, Family history
-        z = -11.5  # Base log-odds intercept
+        model = self._get_diabetes_model()
+        features_df = pd.DataFrame([{
+            "gender": inp.gender,
+            "age": float(inp.age),
+            "hypertension": int(inp.hypertension),
+            "heart_disease": int(inp.heart_disease),
+            "smoking_history": inp.smoking_history,
+            "bmi": float(inp.bmi),
+            "HbA1c_level": float(inp.hba1c_level),
+            "blood_glucose_level": float(inp.blood_glucose_level),
+        }])
 
-        # HbA1c: Normal <5.7 (weight low), 5.7-6.4 (prediabetes), >=6.5 (diabetic threshold)
-        if inp.hba1c_level >= 6.5:
-            z += 3.8 + (inp.hba1c_level - 6.5) * 0.9
-        elif inp.hba1c_level >= 5.7:
-            z += 1.6 + (inp.hba1c_level - 5.7) * 1.5
-        else:
-            z += (inp.hba1c_level - 5.0) * 0.4
-
-        # Fasting Blood Sugar (mg/dL)
-        if inp.fasting_blood_sugar >= 126:
-            z += 3.2 + (inp.fasting_blood_sugar - 126) * 0.03
-        elif inp.fasting_blood_sugar >= 100:
-            z += 1.4 + (inp.fasting_blood_sugar - 100) * 0.04
-        else:
-            z += (inp.fasting_blood_sugar - 90) * 0.015
-
-        # BMI (kg/m²)
-        if inp.bmi >= 30.0:  # Obese
-            z += 1.8 + (inp.bmi - 30.0) * 0.08
-        elif inp.bmi >= 25.0:  # Overweight
-            z += 0.8 + (inp.bmi - 25.0) * 0.12
-        else:
-            z += (inp.bmi - 22.0) * 0.05
-
-        # Age
-        z += (inp.age - 35) * 0.035
-
-        # Blood Pressure (Systolic)
-        if inp.blood_pressure_systolic >= 140:
-            z += 0.9 + (inp.blood_pressure_systolic - 140) * 0.02
-        elif inp.blood_pressure_systolic >= 130:
-            z += 0.4
-
-        # Family History
-        if inp.family_history_diabetes:
-            z += 1.25
-
-        # Physical Activity
-        if inp.physical_activity_level == "sedentary":
-            z += 0.65
-        elif inp.physical_activity_level == "active":
-            z -= 0.55
-
-        # Sigmoid probability
-        prob = 1.0 / (1.0 + math.exp(-max(min(z, 15.0), -15.0)))
+        prob = float(model.predict_proba(features_df)[0][1])
         risk_score = round(prob * 100, 1)
 
         # Categorize
@@ -125,27 +105,27 @@ class MLClinicalService:
         elif inp.hba1c_level >= 5.7:
             factors.append(f"HbA1c level of {inp.hba1c_level}% indicates impaired glucose tolerance / prediabetes (5.7–6.4%).")
 
-        if inp.fasting_blood_sugar >= 126:
-            factors.append(f"Fasting Blood Sugar ({inp.fasting_blood_sugar} mg/dL) exceeds the diabetic threshold (≥126 mg/dL).")
-        elif inp.fasting_blood_sugar >= 100:
-            factors.append(f"Fasting Blood Sugar ({inp.fasting_blood_sugar} mg/dL) indicates impaired fasting glucose (100–125 mg/dL).")
+        if inp.blood_glucose_level >= 126:
+            factors.append(f"Blood Glucose ({inp.blood_glucose_level} mg/dL) exceeds the diabetic threshold (≥126 mg/dL).")
+        elif inp.blood_glucose_level >= 100:
+            factors.append(f"Blood Glucose ({inp.blood_glucose_level} mg/dL) indicates impaired fasting glucose (100–125 mg/dL).")
 
         if inp.bmi >= 30:
-            factors.append(f"BMI of {inp.bmi} kg/m² indicates Class I/II obesity, strongly associated with insulin resistance.")
+            factors.append(f"BMI of {inp.bmi} kg/m² indicates obesity, strongly associated with insulin resistance.")
         elif inp.bmi >= 25:
             factors.append(f"BMI of {inp.bmi} kg/m² indicates overweight range.")
 
-        if inp.blood_pressure_systolic >= 130:
-            factors.append(f"Blood pressure ({inp.blood_pressure_systolic}/{inp.blood_pressure_diastolic} mmHg) indicates hypertension.")
+        if inp.hypertension:
+            factors.append("Hypertension comorbidity elevates metabolic and vascular risk.")
 
-        if inp.family_history_diabetes:
-            factors.append("Positive first-degree family history significantly elevates baseline genetic risk.")
+        if inp.heart_disease:
+            factors.append("Existing heart disease increases cardiometabolic risk.")
 
-        if inp.physical_activity_level == "sedentary":
-            factors.append("Sedentary lifestyle contributes to decreased peripheral insulin sensitivity.")
+        if inp.smoking_history in ("current", "former", "ever"):
+            factors.append(f"Smoking history ({inp.smoking_history}) contributes to insulin resistance and vascular risk.")
 
         if not factors:
-            factors.append("Glycemic markers, BMI, and vital signs are within standard optimal ranges.")
+            factors.append("Glycemic markers, BMI, and clinical history are within standard optimal ranges.")
 
         # Clinical Recommendations
         recommendations = []
@@ -156,7 +136,7 @@ class MLClinicalService:
         elif risk_score >= 30.0:
             recommendations.append("Implement intensive lifestyle intervention: 150 min/week moderate aerobic exercise and dietary caloric reduction.")
             recommendations.append("Target 5% to 7% reduction in total body weight.")
-            recommendations.append("Repeat fasting glucose and HbA1c surveillance testing in 6 months.")
+            recommendations.append("Repeat blood glucose and HbA1c surveillance testing in 6 months.")
         else:
             recommendations.append("Maintain routine annual health screening.")
             recommendations.append("Continue balanced Mediterranean or low-glycemic dietary regimen and regular physical activity.")
@@ -170,12 +150,13 @@ class MLClinicalService:
             recommendations=recommendations,
             metrics_summary={
                 "age": inp.age,
+                "gender": inp.gender,
                 "bmi": inp.bmi,
-                "fasting_blood_sugar": inp.fasting_blood_sugar,
+                "blood_glucose_level": inp.blood_glucose_level,
                 "hba1c_level": inp.hba1c_level,
-                "blood_pressure": f"{inp.blood_pressure_systolic}/{inp.blood_pressure_diastolic}",
-                "family_history": "Yes" if inp.family_history_diabetes else "No",
-                "activity": inp.physical_activity_level.capitalize()
+                "hypertension": "Yes" if inp.hypertension else "No",
+                "heart_disease": "Yes" if inp.heart_disease else "No",
+                "smoking_history": inp.smoking_history,
             }
         )
 

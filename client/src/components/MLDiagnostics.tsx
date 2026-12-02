@@ -40,12 +40,11 @@ export default function MLDiagnostics({ activePatients, initialPatientId, onReco
         age: 48,
         gender: 'Male',
         bmi: 27.8,
-        fasting_blood_sugar: 118,
+        blood_glucose_level: 140,
         hba1c_level: 6.2,
-        blood_pressure_systolic: 135,
-        blood_pressure_diastolic: 85,
-        family_history_diabetes: true,
-        physical_activity_level: 'moderate',
+        smoking_history: 'never',
+        hypertension: false,
+        heart_disease: false,
     });
 
     // Heart Disease Form State
@@ -81,10 +80,9 @@ export default function MLDiagnostics({ activePatients, initialPatientId, onReco
                 age: data.age || prev.age,
                 gender: data.gender || prev.gender,
                 bmi: data.bmi ? Number(data.bmi) : prev.bmi,
-                fasting_blood_sugar: data.fasting_blood_sugar ? Number(data.fasting_blood_sugar) : prev.fasting_blood_sugar,
+                blood_glucose_level: data.fasting_blood_sugar ? Number(data.fasting_blood_sugar) : prev.blood_glucose_level,
                 hba1c_level: data.hba1c_level ? Number(data.hba1c_level) : prev.hba1c_level,
-                blood_pressure_systolic: data.blood_pressure_systolic ? Number(data.blood_pressure_systolic) : prev.blood_pressure_systolic,
-                blood_pressure_diastolic: data.blood_pressure_diastolic ? Number(data.blood_pressure_diastolic) : prev.blood_pressure_diastolic,
+                hypertension: data.blood_pressure_systolic ? Number(data.blood_pressure_systolic) >= 140 : prev.hypertension,
             }));
 
             setHeartForm(prev => ({
@@ -277,16 +275,16 @@ export default function MLDiagnostics({ activePatients, initialPatientId, onReco
                                 />
                             </div>
 
-                            {/* Fasting Glucose */}
+                            {/* Blood Glucose */}
                             <div>
                                 <label className="font-bold text-gray-700 flex items-center justify-between mb-1">
-                                    <span>Fasting Blood Sugar (mg/dL)</span>
+                                    <span>Blood Glucose Level (mg/dL)</span>
                                     <span className="text-[10px] text-amber-600 font-semibold">Diabetic: ≥126</span>
                                 </label>
                                 <input
                                     type="number"
-                                    value={diabetesForm.fasting_blood_sugar}
-                                    onChange={(e) => setDiabetesForm({ ...diabetesForm, fasting_blood_sugar: parseFloat(e.target.value) || 0 })}
+                                    value={diabetesForm.blood_glucose_level}
+                                    onChange={(e) => setDiabetesForm({ ...diabetesForm, blood_glucose_level: parseFloat(e.target.value) || 0 })}
                                     className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
                                 />
                             </div>
@@ -306,59 +304,49 @@ export default function MLDiagnostics({ activePatients, initialPatientId, onReco
                                 />
                             </div>
 
-                            {/* Blood Pressure Systolic */}
-                            <div>
-                                <label className="font-bold text-gray-700 flex items-center justify-between mb-1">
-                                    <span>Systolic BP (mmHg)</span>
-                                    <span className="text-[10px] text-gray-400">Optimal: &lt;120</span>
-                                </label>
-                                <input
-                                    type="number"
-                                    value={diabetesForm.blood_pressure_systolic}
-                                    onChange={(e) => setDiabetesForm({ ...diabetesForm, blood_pressure_systolic: parseInt(e.target.value) || 0 })}
-                                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-                                />
-                            </div>
-
-                            {/* Diastolic BP */}
-                            <div>
-                                <label className="font-bold text-gray-700 flex items-center justify-between mb-1">
-                                    <span>Diastolic BP (mmHg)</span>
-                                    <span className="text-[10px] text-gray-400">Optimal: &lt;80</span>
-                                </label>
-                                <input
-                                    type="number"
-                                    value={diabetesForm.blood_pressure_diastolic}
-                                    onChange={(e) => setDiabetesForm({ ...diabetesForm, blood_pressure_diastolic: parseInt(e.target.value) || 0 })}
-                                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-                                />
-                            </div>
-
-                            {/* Physical Activity */}
-                            <div>
-                                <label className="font-bold text-gray-700 block mb-1">Physical Activity</label>
+                            {/* Smoking History */}
+                            <div className="sm:col-span-2">
+                                <label className="font-bold text-gray-700 block mb-1">Smoking History</label>
                                 <select
-                                    value={diabetesForm.physical_activity_level}
-                                    onChange={(e) => setDiabetesForm({ ...diabetesForm, physical_activity_level: e.target.value })}
+                                    value={diabetesForm.smoking_history}
+                                    onChange={(e) => setDiabetesForm({ ...diabetesForm, smoking_history: e.target.value })}
                                     className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
                                 >
-                                    <option value="sedentary">Sedentary (Rarely)</option>
-                                    <option value="moderate">Moderate (2–3x/wk)</option>
-                                    <option value="active">Active (5+x/wk)</option>
+                                    <option value="never">Never</option>
+                                    <option value="former">Former</option>
+                                    <option value="current">Current</option>
+                                    <option value="not current">Not Current</option>
+                                    <option value="ever">Ever</option>
+                                    <option value="No Info">No Info</option>
                                 </select>
                             </div>
 
-                            {/* Family History */}
-                            <div className="sm:col-span-2 pt-1">
+                            {/* Hypertension */}
+                            <div className="pt-1">
                                 <label className="flex items-center gap-2.5 cursor-pointer bg-gray-50 p-3 rounded-xl border border-gray-200">
                                     <input
                                         type="checkbox"
-                                        checked={diabetesForm.family_history_diabetes}
-                                        onChange={(e) => setDiabetesForm({ ...diabetesForm, family_history_diabetes: e.target.checked })}
+                                        checked={diabetesForm.hypertension}
+                                        onChange={(e) => setDiabetesForm({ ...diabetesForm, hypertension: e.target.checked })}
                                         className="w-4 h-4 text-teal-600 rounded border-gray-300 focus:ring-teal-500"
                                     />
                                     <span className="font-semibold text-gray-800 text-xs">
-                                        Family history of diabetes (parents or siblings diagnosed)
+                                        Hypertension (High BP)
+                                    </span>
+                                </label>
+                            </div>
+
+                            {/* Heart Disease */}
+                            <div className="pt-1">
+                                <label className="flex items-center gap-2.5 cursor-pointer bg-gray-50 p-3 rounded-xl border border-gray-200">
+                                    <input
+                                        type="checkbox"
+                                        checked={diabetesForm.heart_disease}
+                                        onChange={(e) => setDiabetesForm({ ...diabetesForm, heart_disease: e.target.checked })}
+                                        className="w-4 h-4 text-teal-600 rounded border-gray-300 focus:ring-teal-500"
+                                    />
+                                    <span className="font-semibold text-gray-800 text-xs">
+                                        History of Heart Disease
                                     </span>
                                 </label>
                             </div>
