@@ -40,3 +40,4 @@ Task.md
 .ipynb_checkpoints/
 *.joblib
 diabetes/data.zip
+heart-disease-model/archive.zip

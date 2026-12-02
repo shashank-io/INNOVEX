@@ -5,7 +5,6 @@ Provides calibrated, evidence-based predictive models for:
 2. Heart Disease Risk Prediction (Trained on Cleveland / Framingham Clinical dataset)
 """
 
-import math
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 import joblib
@@ -14,6 +13,7 @@ from pydantic import BaseModel, Field
 
 
 DIABETES_MODEL_PATH = Path(__file__).resolve().parent.parent / "ml_models" / "diabetes_model.joblib"
+HEART_MODEL_PATH = Path(__file__).resolve().parent.parent / "ml_models" / "heart_model.joblib"
 
 
 # ── Schemas ─────────────────────────────────────────────────────────────────
@@ -56,13 +56,14 @@ class PredictionResult(BaseModel):
 
 class MLClinicalService:
     """
-    Provides clinical risk predictions:
-    - Diabetes: trained RandomForestClassifier pipeline (diabetes_model.joblib)
-    - Heart Disease: calibrated logistic regression & clinical decision rules
+    Provides clinical risk predictions using trained scikit-learn pipelines:
+    - Diabetes: RandomForestClassifier (diabetes_model.joblib)
+    - Heart Disease: RandomForestClassifier (heart_model.joblib)
     """
 
     def __init__(self):
         self._diabetes_model = None
+        self._heart_model = None
 
     def _get_diabetes_model(self):
         if self._diabetes_model is None:
@@ -70,6 +71,13 @@ class MLClinicalService:
                 raise FileNotFoundError(f"Trained diabetes model not found at {DIABETES_MODEL_PATH}")
             self._diabetes_model = joblib.load(DIABETES_MODEL_PATH)
         return self._diabetes_model
+
+    def _get_heart_model(self):
+        if self._heart_model is None:
+            if not HEART_MODEL_PATH.exists():
+                raise FileNotFoundError(f"Trained heart disease model not found at {HEART_MODEL_PATH}")
+            self._heart_model = joblib.load(HEART_MODEL_PATH)
+        return self._heart_model
 
     def predict_diabetes(self, inp: DiabetesInput) -> PredictionResult:
         model = self._get_diabetes_model()
@@ -161,64 +169,21 @@ class MLClinicalService:
         )
 
     def predict_heart_disease(self, inp: HeartDiseaseInput) -> PredictionResult:
-        # Cleveland Clinic & Framingham calibrated weights
-        z = -7.8  # Intercept
+        model = self._get_heart_model()
+        features_df = pd.DataFrame([{
+            "Age": int(inp.age),
+            "Sex": 1 if inp.gender.lower() == "male" else 0,
+            "ChestPainType": int(inp.chest_pain_type) - 1,
+            "RestingBP": int(inp.resting_bp),
+            "Cholesterol": int(inp.cholesterol),
+            "FastingBS": int(inp.fasting_bs_over_120),
+            "RestingECG": int(inp.resting_ecg),
+            "MaxHR": int(inp.max_heart_rate),
+            "ExerciseAngina": int(inp.exercise_induced_angina),
+            "Oldpeak": float(inp.st_depression),
+        }])
 
-        # Age & Gender
-        gender_mult = 1.3 if inp.gender.lower() == "male" else 0.8
-        z += (inp.age - 40) * 0.045 * gender_mult
-
-        # Chest Pain Type (1: Typical, 2: Atypical, 3: Non-anginal, 4: Asymptomatic)
-        # In Cleveland dataset, type 4 (asymptomatic / silent ischemia) and type 1 carry high diagnostic odds
-        if inp.chest_pain_type == 4:
-            z += 2.2
-        elif inp.chest_pain_type == 1:
-            z += 1.8
-        elif inp.chest_pain_type == 2:
-            z += 0.9
-
-        # Resting Blood Pressure
-        if inp.resting_bp >= 140:
-            z += 1.1 + (inp.resting_bp - 140) * 0.025
-        elif inp.resting_bp >= 130:
-            z += 0.5
-
-        # Serum Cholesterol
-        if inp.cholesterol >= 240:
-            z += 1.2 + (inp.cholesterol - 240) * 0.015
-        elif inp.cholesterol >= 200:
-            z += 0.6 + (inp.cholesterol - 200) * 0.01
-
-        # Fasting Blood Sugar > 120
-        if inp.fasting_bs_over_120:
-            z += 0.75
-
-        # Resting ECG (1: ST-T wave abnormality, 2: LVH)
-        if inp.resting_ecg == 2:
-            z += 1.4
-        elif inp.resting_ecg == 1:
-            z += 0.85
-
-        # Max Heart Rate (lower max achieved HR indicates chronotropic incompetence)
-        expected_max_hr = 220 - inp.age
-        hr_deficit = expected_max_hr - inp.max_heart_rate
-        if hr_deficit > 30:
-            z += 1.15
-        elif hr_deficit > 15:
-            z += 0.5
-
-        # Exercise Induced Angina
-        if inp.exercise_induced_angina:
-            z += 1.9
-
-        # ST Depression (Oldpeak)
-        if inp.st_depression >= 2.0:
-            z += 2.1 + (inp.st_depression - 2.0) * 0.8
-        elif inp.st_depression >= 1.0:
-            z += 1.0 + (inp.st_depression - 1.0) * 0.9
-
-        # Calculate probability
-        prob = 1.0 / (1.0 + math.exp(-max(min(z, 15.0), -15.0)))
+        prob = float(model.predict_proba(features_df)[0][1])
         risk_score = round(prob * 100, 1)
 
         # Categorize
