@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import api from '../api';
-import { Activity, Brain, Sparkles, CheckCircle2, AlertCircle, RefreshCw, Loader2, Save, Check } from 'lucide-react';
+import { Activity, Brain, Sparkles, RefreshCw, Loader2, Save, Check } from 'lucide-react';
 
 interface ActivePatient {
     consent_id: string;
@@ -506,30 +506,56 @@ export default function MLDiagnostics({ activePatients, initialPatientId, onReco
                 </div>
 
                 {/* Prediction Result Column */}
-                <div className="lg:col-span-5 flex flex-col">
+                <div className="lg:col-span-5">
                     {prediction ? (
-                        <div className="bg-white rounded-3xl border border-teal-100 p-6 shadow-xs flex-1 flex flex-col justify-between space-y-5 animate-fade-in">
-                            <div>
-                                <div className="flex items-center justify-between border-b border-gray-100 pb-3 mb-4">
-                                    <div>
-                                        <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Diagnostic Result</span>
-                                        <h4 className="text-base font-bold text-gray-900">{prediction.condition}</h4>
-                                    </div>
+                        <div className="bg-white rounded-3xl border border-teal-100 p-6 shadow-xs space-y-4 animate-fade-in">
+                            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                                <div>
+                                    <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Diagnostic Result</span>
+                                    <h4 className="text-base font-bold text-gray-900">{prediction.condition}</h4>
+                                </div>
+                            </div>
+
+                            {/* Risk Classification Banner */}
+                            <div
+                                className={`p-4 rounded-2xl border flex items-center justify-between ${
+                                    prediction.badge_color === 'rose'
+                                        ? 'bg-rose-50/80 border-rose-200'
+                                        : prediction.badge_color === 'amber'
+                                        ? 'bg-amber-50/80 border-amber-200'
+                                        : 'bg-emerald-50/80 border-emerald-200'
+                                }`}
+                            >
+                                <div>
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 block">
+                                        Assessment Label
+                                    </span>
                                     <span
-                                        className={`px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wide border ${
+                                        className={`text-sm font-extrabold uppercase tracking-wide ${
                                             prediction.badge_color === 'rose'
-                                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                                ? 'text-rose-700'
                                                 : prediction.badge_color === 'amber'
-                                                ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                ? 'text-amber-700'
+                                                : 'text-emerald-700'
                                         }`}
                                     >
                                         {prediction.risk_level}
                                     </span>
                                 </div>
+                                <span
+                                    className={`w-3 h-3 rounded-full shrink-0 ${
+                                        prediction.badge_color === 'rose'
+                                            ? 'bg-rose-500'
+                                            : prediction.badge_color === 'amber'
+                                            ? 'bg-amber-500'
+                                            : 'bg-emerald-500'
+                                    }`}
+                                />
+                            </div>
 
-                                {/* Risk Gauge Bar */}
-                                <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 mb-4">
+                            {/* Risk Gauge Bar (shown for continuous risk models) */}
+                            {prediction.condition !== 'Type 2 Diabetes Risk' && (
+                                <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100">
                                     <div className="flex items-center justify-between mb-1.5">
                                         <span className="text-xs font-bold text-gray-600">Calculated Risk Probability:</span>
                                         <span className="text-2xl font-black text-gray-900 font-mono">
@@ -549,40 +575,10 @@ export default function MLDiagnostics({ activePatients, initialPatientId, onReco
                                         ></div>
                                     </div>
                                 </div>
-
-                                {/* Key Contributing Factors */}
-                                <div className="space-y-2 mb-4">
-                                    <h5 className="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center gap-1.5">
-                                        <AlertCircle className="w-3.5 h-3.5 text-amber-500" /> Key Clinical Factors
-                                    </h5>
-                                    <ul className="space-y-1.5 text-xs text-gray-600 bg-gray-50 p-3 rounded-xl border border-gray-100">
-                                        {prediction.contributing_factors.map((f, i) => (
-                                            <li key={i} className="flex items-start gap-1.5">
-                                                <span className="text-teal-600 font-bold">•</span>
-                                                <span>{f}</span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </div>
-
-                                {/* Clinical Recommendations */}
-                                <div className="space-y-2">
-                                    <h5 className="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center gap-1.5">
-                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Evidence-Based Guidelines
-                                    </h5>
-                                    <ul className="space-y-1.5 text-xs text-gray-600 bg-emerald-50/50 p-3 rounded-xl border border-emerald-100">
-                                        {prediction.recommendations.map((r, i) => (
-                                            <li key={i} className="flex items-start gap-1.5">
-                                                <span className="text-emerald-600 font-bold">✓</span>
-                                                <span>{r}</span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </div>
-                            </div>
+                            )}
 
                             {/* Save to Records Action */}
-                            <div className="pt-3 border-t border-gray-100">
+                            <div className="pt-2 border-t border-gray-100">
                                 {savedSuccess ? (
                                     <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-2">
                                         <Check className="w-4 h-4 text-emerald-600 shrink-0" />
