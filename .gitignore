@@ -41,3 +41,6 @@ Task.md
 *.joblib
 diabetes/data.zip
 heart-disease-model/archive.zip
+
+# Uploaded files
+server/uploads/
